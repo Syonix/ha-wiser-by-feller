@@ -42,6 +42,7 @@ from .const import (
     EVENT_BUTTON,
     HA_BLUE,
     LED_OFF_COLOR,
+    MIN_FIRMWARE_DEVICE_FAULTS,
     MIN_FIRMWARE_MANAGED_BUTTONS,
     MIN_FIRMWARE_REFRESH_PROPERTIES,
     OPTIONS_ALLOW_MISSING_GATEWAY_DATA,
@@ -99,6 +100,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         self._gateway: Any = None
         self._gateway_info: dict[str, Any] | None = None
         self._managed_buttons: dict[int, Any] | None = None
+        self._device_faults: dict[str, dict[tuple[int, str], str]] | None = None
         self._touch_displays: dict[str, dict[str, Any]] | None = None
         self._hvac_group_operations: dict[int, str] | None = None
         self._findme_button_future: asyncio.Future | None = None
@@ -177,6 +179,19 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
     def managed_buttons(self) -> dict[int, Button] | None:
         """A dict of managed (registered) buttons, keyed by button ID."""
         return self._managed_buttons
+
+    @property
+    def device_faults(self) -> dict[str, dict[tuple[int, str], str]] | None:
+        """Pending device faults: device id -> (output, code) -> detection time.
+
+        None if the µGateway does not support the fault memory.
+        """
+        return self._device_faults
+
+    def output_faults(self, device_id: str, output: int) -> list[str]:
+        """Return the pending fault codes of one device output."""
+        faults = (self._device_faults or {}).get(device_id, {})
+        return sorted(code for (out, code) in faults if out == output)
 
     @property
     def touch_displays(self) -> dict[str, dict[str, Any]] | None:
@@ -678,6 +693,10 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
             async with asyncio.timeout(10):
                 await self.async_update_system_health()
 
+            if self.supports_feature(MIN_FIRMWARE_DEVICE_FAULTS):
+                async with asyncio.timeout(10):
+                    await self.async_update_device_faults()
+
             _LOGGER.debug("Successfully updated data from µGateway.")
 
             # Reconnect WebSocket if it has died
@@ -759,6 +778,19 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                 # A flag created outside Home Assistant — add it so its entity
                 # appears without waiting for the next poll.
                 self._system_flags.append(SystemFlag(flag_data, self._api.auth))
+        elif "device" in data and "fault" in data["device"]:
+            _LOGGER.debug("Websocket device fault received: %s", data["device"])
+            if self._device_faults is None:
+                return  # Fault memory is not supported or not loaded yet.
+            device_id = data["device"]["id"]
+            fault = data["device"]["fault"]
+            faults = self._device_faults.setdefault(device_id, {})
+            key = (fault["output"], fault["code"])
+            if fault["active"]:
+                faults[key] = fault["time"]
+            else:
+                faults.pop(key, None)
+            self._sync_device_fault_issues()
         elif "westgroup" in data:
             # This would probably send updates when Wiser WEST group events happen, e.g. when a cover
             # is retracted due to a wind or rain event. Data updates are handled in the sensor domain
@@ -1055,6 +1087,66 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         if self._touch_displays is not None:
             self._touch_displays[device_id] = dict(result)
         self.async_set_updated_data(None)
+
+    async def async_update_device_faults(self) -> None:
+        """Update the pending device faults from µGateway."""
+        _LOGGER.debug("Attempting to update device faults from µGateway...")
+        result: dict[str, dict[tuple[int, str], str]] = {}
+        for entry in await self._api.async_get_devices_faults():
+            faults = result.setdefault(entry["id"], {})
+            for fault in entry["faults"]:
+                faults[(fault["output"], fault["code"])] = entry["time"]
+        self._device_faults = result
+        self._sync_device_fault_issues()
+
+    def _sync_device_fault_issues(self) -> None:
+        """Create a repair issue per pending fault and remove gone ones."""
+        if self._device_faults is None:
+            return
+
+        active: set[str] = set()
+        for device_id, faults in self._device_faults.items():
+            for output, code in faults:
+                issue_id = f"device_fault_{device_id}_{output}_{code}"
+                active.add(issue_id)
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    issue_id,
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key=f"device_fault_{code}",
+                    translation_placeholders={
+                        "name": self._fault_target_name(device_id, output)
+                    },
+                )
+
+        registry = ir.async_get(self.hass)
+        for (domain, issue_id), _ in list(registry.issues.items()):
+            if (
+                domain == DOMAIN
+                and issue_id.startswith("device_fault_")
+                and issue_id not in active
+            ):
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+
+    def _fault_target_name(self, device_id: str, output: int) -> str:
+        """Return a readable name for a device output."""
+        device = (self._devices or {}).get(device_id)
+        load = next(
+            (
+                load
+                for load in (self._loads or {}).values()
+                if load.device == device_id and load.channel == output
+            ),
+            None,
+        )
+        if device is None:
+            return device_id
+        room = None
+        if load is not None and load.room is not None and self._rooms is not None:
+            room = self._rooms.get(load.room)
+        return resolve_device_name(device, room, load)
 
     async def async_update_system_health(self) -> None:
         """Update Wiser system health from µGateway."""
