@@ -105,6 +105,9 @@ The µGateway regularly checks the Feller cloud for new firmware and downloads i
 
 The **Firmware release channel** select on the µGateway device switches between the official and the preview release channel.
 
+### 📱 Touch Display Settings
+Devices with a touch display, such as the touch thermostat, expose their display settings as configuration entities: display brightness, display timeout and touch lock, plus the CO₂ warning and alarm levels and waking the display on a CO₂ warning on devices with a CO₂ sensor. The settings are read when the integration starts. Changes made in Home Assistant are applied immediately; changes made elsewhere (e.g. in the Wiser eSetup app) show up after reloading the integration.
+
 ### 🧩 Use Cases
 Recipes that combine several features into something useful: toggling a non-Wiser light (e.g. a Hue lamp) with a Wiser button including LED feedback, turning button LEDs into a status display, night orientation lighting, long-press and double-tap gestures, weather-aware shading and a garage door that shows whether it's open. See the [Use Cases documentation](docs/use-cases.md).
 

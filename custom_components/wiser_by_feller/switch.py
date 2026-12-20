@@ -18,10 +18,12 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import WiserCoordinator
-from .entity import WiserEntity
+from .entity import WiserEntity, WiserTouchDisplayEntity
 
 PARALLEL_UPDATES = 0
 _LOGGER = logging.getLogger(__name__)
+
+TOUCH_DISPLAY_SWITCHES = ("touch_lock", "co2_wakeup")
 
 
 async def async_setup_entry(
@@ -84,8 +86,36 @@ async def async_setup_entry(
         if isinstance(load, OnOff) and load.kind == KIND_SWITCH:
             entities.append(WiserOnOffSwitchEntity(coordinator, load, device, room))
 
+    for device_id, config in (coordinator.touch_displays or {}).items():
+        if device_id not in coordinator.devices:
+            continue
+        entities.extend(
+            WiserTouchDisplaySwitchEntity(
+                coordinator, coordinator.devices[device_id], key
+            )
+            for key in TOUCH_DISPLAY_SWITCHES
+            if key in config
+        )
+
     if entities:
         async_add_entities(entities)
+
+
+class WiserTouchDisplaySwitchEntity(WiserTouchDisplayEntity, SwitchEntity):
+    """Boolean touch display setting, e.g. the touch lock."""
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return true if the setting is enabled."""
+        return self._value
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable the setting."""
+        await self._async_set_value(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable the setting."""
+        await self._async_set_value(False)
 
 
 class WiserOnOffSwitchEntity(WiserEntity, SwitchEntity):

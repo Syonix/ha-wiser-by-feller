@@ -82,6 +82,12 @@
     "switch": {
       "unnamed_flag": {
         "name": "Unbenanntes Flag"
+      },
+      "touch_lock": {
+        "name": "Touch-Sperre"
+      },
+      "co2_wakeup": {
+        "name": "Display bei CO₂-Warnung einschalten"
       }
     },
     "button": {
@@ -156,6 +162,20 @@
           "official": "Offiziell",
           "preview": "Vorschau"
         }
+      }
+    },
+    "number": {
+      "backlight_brightness": {
+        "name": "Display-Helligkeit"
+      },
+      "backlight_timeout": {
+        "name": "Display-Abschaltzeit"
+      },
+      "yellow_co2_warn_level": {
+        "name": "CO₂-Warnschwelle"
+      },
+      "red_co2_warn_level": {
+        "name": "CO₂-Alarmschwelle"
       }
     }
   },
@@ -292,6 +312,9 @@
     },
     "release_channel_failed": {
       "message": "Das µGateway hat den Wechsel des Releasekanals abgelehnt: {error}"
+    },
+    "touch_display_failed": {
+      "message": "Die Touch-Display-Einstellungen konnten nicht geändert werden: {error}"
     }
   },
   "services": {

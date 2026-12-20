@@ -82,6 +82,12 @@
     "switch": {
       "unnamed_flag": {
         "name": "Unnamed Flag"
+      },
+      "touch_lock": {
+        "name": "Touch lock"
+      },
+      "co2_wakeup": {
+        "name": "Wake display on CO₂ warning"
       }
     },
     "button": {
@@ -156,6 +162,20 @@
           "official": "Official",
           "preview": "Preview"
         }
+      }
+    },
+    "number": {
+      "backlight_brightness": {
+        "name": "Display brightness"
+      },
+      "backlight_timeout": {
+        "name": "Display timeout"
+      },
+      "yellow_co2_warn_level": {
+        "name": "CO₂ warning level"
+      },
+      "red_co2_warn_level": {
+        "name": "CO₂ alarm level"
       }
     }
   },
@@ -292,6 +312,9 @@
     },
     "release_channel_failed": {
       "message": "The µGateway refused to change the release channel: {error}"
+    },
+    "touch_display_failed": {
+      "message": "Unable to change the touch display settings: {error}"
     }
   },
   "services": {
