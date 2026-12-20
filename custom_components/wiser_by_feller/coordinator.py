@@ -100,6 +100,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         self._gateway_info: dict[str, Any] | None = None
         self._managed_buttons: dict[int, Any] | None = None
         self._touch_displays: dict[str, dict[str, Any]] | None = None
+        self._hvac_group_operations: dict[int, str] | None = None
         self._findme_button_future: asyncio.Future | None = None
         self._ws = Websocket(host, token, _LOGGER)
         self._ws_was_idle = False
@@ -181,6 +182,11 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
     def touch_displays(self) -> dict[str, dict[str, Any]] | None:
         """Touch display configuration by device id."""
         return self._touch_displays
+
+    @property
+    def hvac_group_operations(self) -> dict[int, str] | None:
+        """Excluded operation ("", "heating" or "cooling") by HVAC group id."""
+        return self._hvac_group_operations
 
     @property
     def api_host(self) -> str:
@@ -653,6 +659,10 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                 async with asyncio.timeout(10):
                     await self.async_update_hvac_groups()
 
+            if self._hvac_group_operations is None and self._hvac_groups is not None:
+                async with asyncio.timeout(30):
+                    await self.async_update_hvac_group_operations()
+
             if self._managed_buttons is None:
                 self._managed_buttons = {}
                 if self.supports_feature(MIN_FIRMWARE_MANAGED_BUTTONS):
@@ -941,6 +951,54 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
             self._assigned_thermostats[group.thermostat_ref.unprefixed_address] = (
                 group.id
             )
+
+    async def async_update_hvac_group_operations(self) -> None:
+        """Read the excluded operation of all HVAC groups with a thermostat.
+
+        Reading a HVAC group configuration puts the group into configuration
+        mode, so it is discarded right after reading. This is only done once,
+        as changes are cached when made through Home Assistant.
+        """
+        _LOGGER.debug("Attempting to update HVAC group operations...")
+        result: dict[int, str] = {}
+        for group in (self._hvac_groups or {}).values():
+            if group.thermostat_ref is None:
+                continue
+            try:
+                config = await self._api.async_create_hvac_group_config(group.id)
+                try:
+                    if "exclude" in config:
+                        result[group.id] = config["exclude"]
+                finally:
+                    await self._api.async_discard_hvac_group_config(config["id"])
+            except UnsuccessfulRequest as err:
+                _LOGGER.warning(
+                    "Unable to read configuration of HVAC group %s: %s", group.id, err
+                )
+        self._hvac_group_operations = result
+
+    async def async_set_hvac_group_operation(self, group_id: int, exclude: str) -> None:
+        """Change the excluded operation of a HVAC group and apply it."""
+        try:
+            config = await self._api.async_create_hvac_group_config(group_id)
+            try:
+                await self._api.async_update_hvac_group_config(
+                    config["id"], {"exclude": exclude}
+                )
+                await self._api.async_apply_hvac_group_config(config["id"])
+            except Exception:
+                await self._api.async_discard_hvac_group_config(config["id"])
+                raise
+        except UnsuccessfulRequest as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="hvac_operation_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+        if self._hvac_group_operations is not None:
+            self._hvac_group_operations[group_id] = exclude
+        self.async_set_updated_data(None)
 
     async def async_update_system_flags(self) -> None:
         """Update Wiser system flags from µGateway."""

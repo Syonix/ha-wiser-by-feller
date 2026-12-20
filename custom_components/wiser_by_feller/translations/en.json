@@ -162,6 +162,14 @@
           "official": "Official",
           "preview": "Preview"
         }
+      },
+      "hvac_operation": {
+        "name": "Heating/cooling",
+        "state": {
+          "heating_and_cooling": "Heating and cooling",
+          "heating_only": "Heating only",
+          "cooling_only": "Cooling only"
+        }
       }
     },
     "number": {
@@ -315,6 +323,9 @@
     },
     "touch_display_failed": {
       "message": "Unable to change the touch display settings: {error}"
+    },
+    "hvac_operation_failed": {
+      "message": "Unable to change the heating/cooling operation: {error}"
     }
   },
   "services": {

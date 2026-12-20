@@ -6,7 +6,7 @@ from datetime import timedelta
 import logging
 
 from aiohttp import ClientError
-from aiowiserbyfeller import UnsuccessfulRequest
+from aiowiserbyfeller import HvacGroup, UnsuccessfulRequest
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
 
 from .const import DOMAIN
@@ -35,6 +36,17 @@ CHANNELS: dict[str, str | None] = {
     CHANNEL_PREVIEW: "PREVIEW",
 }
 
+OPERATION_HEATING_AND_COOLING = "heating_and_cooling"
+OPERATION_HEATING_ONLY = "heating_only"
+OPERATION_COOLING_ONLY = "cooling_only"
+
+# Option -> excluded operation of the HVAC group configuration.
+OPERATIONS: dict[str, str] = {
+    OPERATION_HEATING_AND_COOLING: "",
+    OPERATION_HEATING_ONLY: "cooling",
+    OPERATION_COOLING_ONLY: "heating",
+}
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -44,10 +56,24 @@ async def async_setup_entry(
     """Set up Wiser select entities."""
     coordinator: WiserCoordinator = entry.runtime_data
 
-    if coordinator.gateway is None:
-        return
+    if coordinator.gateway is not None:
+        # Polls on its own, so fetch its state before adding it.
+        async_add_entities([WiserReleaseChannelEntity(coordinator)], True)
 
-    async_add_entities([WiserReleaseChannelEntity(coordinator)], True)
+    entities: list[WiserHvacOperationEntity] = []
+    for group_id, exclude in (coordinator.hvac_group_operations or {}).items():
+        group = (coordinator.hvac_groups or {}).get(group_id)
+        if group is None or group.thermostat_ref is None:
+            continue
+        if exclude not in OPERATIONS.values():
+            _LOGGER.warning(
+                "Unknown operation %r of HVAC group %s, skipping", exclude, group_id
+            )
+            continue
+        entities.append(WiserHvacOperationEntity(coordinator, group))
+
+    if entities:
+        async_add_entities(entities)
 
 
 class WiserReleaseChannelEntity(SelectEntity):
@@ -96,3 +122,40 @@ class WiserReleaseChannelEntity(SelectEntity):
 
         self._attr_current_option = option
         self.async_write_ha_state()
+
+
+class WiserHvacOperationEntity(CoordinatorEntity["WiserCoordinator"], SelectEntity):
+    """Allowed operation (heating and/or cooling) of a HVAC group.
+
+    Blocking heating or cooling is typically changed with the seasons, e.g.
+    to prevent heating in summer.
+    """
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "hvac_operation"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_options = list(OPERATIONS)
+
+    def __init__(self, coordinator: WiserCoordinator, group: HvacGroup) -> None:
+        """Set up the entity."""
+        super().__init__(coordinator)
+        assert group.thermostat_ref is not None
+        self._group_id = group.id
+        device_id = f"{group.thermostat_ref.unprefixed_address}_hvac_group"
+        self._attr_unique_id = f"{device_id}_operation"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, device_id)})
+
+    @property
+    def current_option(self) -> str | None:
+        """Return the selected operation."""
+        exclude = (self.coordinator.hvac_group_operations or {}).get(self._group_id)
+        return next(
+            (option for option, value in OPERATIONS.items() if value == exclude),
+            None,
+        )
+
+    async def async_select_option(self, option: str) -> None:
+        """Change the allowed operation."""
+        await self.coordinator.async_set_hvac_group_operation(
+            self._group_id, OPERATIONS[option]
+        )

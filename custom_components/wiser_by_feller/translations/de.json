@@ -162,6 +162,14 @@
           "official": "Offiziell",
           "preview": "Vorschau"
         }
+      },
+      "hvac_operation": {
+        "name": "Heizen/Kühlen",
+        "state": {
+          "heating_and_cooling": "Heizen und Kühlen",
+          "heating_only": "Nur Heizen",
+          "cooling_only": "Nur Kühlen"
+        }
       }
     },
     "number": {
@@ -315,6 +323,9 @@
     },
     "touch_display_failed": {
       "message": "Die Touch-Display-Einstellungen konnten nicht geändert werden: {error}"
+    },
+    "hvac_operation_failed": {
+      "message": "Der Heiz-/Kühlbetrieb konnte nicht geändert werden: {error}"
     }
   },
   "services": {
