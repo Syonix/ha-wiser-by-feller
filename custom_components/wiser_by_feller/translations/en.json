@@ -143,6 +143,20 @@
       "sockets": {
         "name": "Sockets"
       }
+    },
+    "update": {
+      "firmware": {
+        "name": "Firmware"
+      }
+    },
+    "select": {
+      "release_channel": {
+        "name": "Firmware release channel",
+        "state": {
+          "official": "Official",
+          "preview": "Preview"
+        }
+      }
     }
   },
   "selector": {
@@ -267,6 +281,18 @@
     },
     "scene_flag_not_assigned": {
       "message": "This system flag is not assigned to the scene."
+    },
+    "no_firmware_update": {
+      "message": "There is no deployed firmware update to install."
+    },
+    "firmware_install_failed": {
+      "message": "The µGateway refused to install the firmware update: {error}"
+    },
+    "firmware_install_timeout": {
+      "message": "The firmware installation did not finish within 30 minutes. Check the µGateway web interface for its status."
+    },
+    "release_channel_failed": {
+      "message": "The µGateway refused to change the release channel: {error}"
     }
   },
   "services": {

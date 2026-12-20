@@ -143,6 +143,20 @@
       "sockets": {
         "name": "Sockets"
       }
+    },
+    "update": {
+      "firmware": {
+        "name": "Firmware"
+      }
+    },
+    "select": {
+      "release_channel": {
+        "name": "Firmware-Releasekanal",
+        "state": {
+          "official": "Offiziell",
+          "preview": "Vorschau"
+        }
+      }
     }
   },
   "selector": {
@@ -267,6 +281,18 @@
     },
     "scene_flag_not_assigned": {
       "message": "Dieses Systemflag ist der Szene nicht zugewiesen."
+    },
+    "no_firmware_update": {
+      "message": "Es ist kein bereitgestelltes Firmware-Update zur Installation vorhanden."
+    },
+    "firmware_install_failed": {
+      "message": "Das µGateway hat die Installation des Firmware-Updates abgelehnt: {error}"
+    },
+    "firmware_install_timeout": {
+      "message": "Die Firmware-Installation wurde nicht innerhalb von 30 Minuten abgeschlossen. Prüfe den Status in der Weboberfläche des µGateway."
+    },
+    "release_channel_failed": {
+      "message": "Das µGateway hat den Wechsel des Releasekanals abgelehnt: {error}"
     }
   },
   "services": {
