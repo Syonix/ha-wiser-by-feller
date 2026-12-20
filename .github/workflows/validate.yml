@@ -22,6 +22,6 @@ jobs:
   validate-hass:
     runs-on: "ubuntu-latest"
     steps:
-      - uses: "actions/checkout@v3"
+      - uses: "actions/checkout@v4"
       - name: HASS validation
         uses: home-assistant/actions/hassfest@master
