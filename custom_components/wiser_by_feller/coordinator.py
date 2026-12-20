@@ -31,6 +31,7 @@ from homeassistant.core import ServiceCall
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
+    HomeAssistantError,
     ServiceValidationError,
 )
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
@@ -48,6 +49,7 @@ from .const import (
 from .exceptions import UnexpectedGatewayResult
 from .util import (
     format_button_inputs,
+    is_self_describing_front,
     resolve_button_inputs,
     resolve_device_name,
     rgb_tuple_to_hex,
@@ -97,6 +99,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         self._gateway: Any = None
         self._gateway_info: dict[str, Any] | None = None
         self._managed_buttons: dict[int, Any] | None = None
+        self._touch_displays: dict[str, dict[str, Any]] | None = None
         self._findme_button_future: asyncio.Future | None = None
         self._ws = Websocket(host, token, _LOGGER)
         self._ws_was_idle = False
@@ -173,6 +176,11 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
     def managed_buttons(self) -> dict[int, Button] | None:
         """A dict of managed (registered) buttons, keyed by button ID."""
         return self._managed_buttons
+
+    @property
+    def touch_displays(self) -> dict[str, dict[str, Any]] | None:
+        """Touch display configuration by device id."""
+        return self._touch_displays
 
     @property
     def api_host(self) -> str:
@@ -621,6 +629,10 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                 async with asyncio.timeout(75):
                     await self.async_update_devices()
 
+            if self._touch_displays is None:
+                async with asyncio.timeout(30):
+                    await self.async_update_touch_displays()
+
             if self._jobs is None:
                 async with asyncio.timeout(10):
                     await self.async_update_jobs()
@@ -934,6 +946,57 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         """Update Wiser system flags from µGateway."""
         _LOGGER.debug("Attempting to update system flags from µGateway...")
         self._system_flags = await self._api.async_get_system_flags()
+
+    async def async_update_touch_displays(self) -> None:
+        """Read the touch display configuration of all touch display fronts.
+
+        Reading a device configuration puts the device into configuration
+        mode, so the configuration is discarded right after reading it. This
+        is only done once, as changes are cached when made through Home
+        Assistant.
+        """
+        _LOGGER.debug("Attempting to update touch display configuration...")
+        result: dict[str, dict[str, Any]] = {}
+        for device in (self._devices or {}).values():
+            if not is_self_describing_front(device):
+                continue
+            try:
+                config = await self._api.async_get_device_config(device.id)
+                try:
+                    if "touch_display" in config:
+                        result[device.id] = dict(config["touch_display"])
+                finally:
+                    await self._api.async_discard_device_config(config["id"])
+            except UnsuccessfulRequest as err:
+                _LOGGER.warning(
+                    "Unable to read touch display configuration of device %s: %s",
+                    device.id,
+                    err,
+                )
+        self._touch_displays = result
+
+    async def async_set_touch_display(self, device_id: str, data: dict) -> None:
+        """Change touch display settings of a device and apply them."""
+        try:
+            config = await self._api.async_get_device_config(device_id)
+            try:
+                result = await self._api.async_set_device_touch_display_config(
+                    config["id"], data
+                )
+                await self._api.async_apply_device_config(config["id"])
+            except Exception:
+                await self._api.async_discard_device_config(config["id"])
+                raise
+        except UnsuccessfulRequest as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="touch_display_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+        if self._touch_displays is not None:
+            self._touch_displays[device_id] = dict(result)
+        self.async_set_updated_data(None)
 
     async def async_update_system_health(self) -> None:
         """Update Wiser system health from µGateway."""

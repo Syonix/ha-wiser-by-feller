@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from aiowiserbyfeller import Device, Load
+from homeassistant.const import EntityCategory
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -107,3 +110,52 @@ class WiserEntity(CoordinatorEntity["WiserCoordinator"]):
         if self._load is not None and self.coordinator.states is not None:
             self._load.raw_state = self.coordinator.states.get(self._load.id)
         self.async_write_ha_state()
+
+
+def device_identifier(coordinator: WiserCoordinator, device: Device) -> str:
+    """Return the identifier of the Home Assistant device representing a device.
+
+    A thermostat assigned to an HVAC group is part of the HVAC group device,
+    a device with loads is represented by the device of its first load and
+    other devices by a device of their own.
+    """
+    if device.id in coordinator.assigned_thermostats:
+        return f"{device.id}_hvac_group"
+
+    loads = [
+        load for load in (coordinator.loads or {}).values() if load.device == device.id
+    ]
+    if loads:
+        return get_unique_id(device, min(loads, key=lambda load: load.channel))
+
+    return device.id
+
+
+class WiserTouchDisplayEntity(CoordinatorEntity["WiserCoordinator"]):
+    """Base entity for a touch display setting of a device."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: WiserCoordinator, device: Device, key: str) -> None:
+        """Set up the entity."""
+        super().__init__(coordinator)
+        self._device_id = device.id
+        self._key = key
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{device.id}_touch_display_{key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, device_identifier(coordinator, device))}
+        )
+
+    @property
+    def _value(self) -> Any:
+        """Return the current value of the setting."""
+        config = (self.coordinator.touch_displays or {}).get(self._device_id, {})
+        return config.get(self._key)
+
+    async def _async_set_value(self, value: Any) -> None:
+        """Write the setting to the device."""
+        await self.coordinator.async_set_touch_display(
+            self._device_id, {self._key: value}
+        )
