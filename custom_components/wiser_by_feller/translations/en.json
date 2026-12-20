@@ -185,6 +185,11 @@
       "red_co2_warn_level": {
         "name": "CO₂ alarm level"
       }
+    },
+    "binary_sensor": {
+      "fault": {
+        "name": "Fault"
+      }
     }
   },
   "selector": {
@@ -243,6 +248,38 @@
     "unknown_sensor_type": {
       "title": "Unknown sensor type \"{item_type}\" on sensor {item_id}",
       "description": "Sensor \"{item_name}\" (ID: {item_id}) has an unknown type \"{item_type}\" and is not supported by this integration. It will be ignored until support is added.\n\nIf you are using pre-production devices, please report this sensor type to the integration maintainers so it can be added."
+    },
+    "device_fault_over_temperature": {
+      "title": "Over-temperature on {name}",
+      "description": "The device reports an over-temperature on the output of **{name}**. Check that the device is not overloaded and has enough ventilation."
+    },
+    "device_fault_over_current": {
+      "title": "Over-current on {name}",
+      "description": "The device reports an over-current on the output of **{name}**. Check the connected load and wiring for overload or a short."
+    },
+    "device_fault_rx_error": {
+      "title": "DALI communication error on {name}",
+      "description": "The DALI interface of **{name}** cannot communicate with the connected control gear. Check the DALI bus wiring and the connected drivers."
+    },
+    "device_fault_short_circuit": {
+      "title": "Short circuit on {name}",
+      "description": "The device reports a short circuit on the DALI bus of **{name}**. Check the DALI bus wiring."
+    },
+    "device_fault_timeout": {
+      "title": "Motor timeout on {name}",
+      "description": "The motor of **{name}** did not reach its end position in time. Check the blind or shutter for obstructions and recalibrate it if needed."
+    },
+    "device_fault_under_current": {
+      "title": "Motor under-current on {name}",
+      "description": "The device detects no or too little current on the motor output of **{name}**. Check that the motor is connected."
+    },
+    "device_fault_sensor_error": {
+      "title": "Sensor error on {name}",
+      "description": "The temperature sensor of **{name}** reports an error. Check the sensor connection."
+    },
+    "device_fault_valve_error": {
+      "title": "Valve error on {name}",
+      "description": "The valve output of **{name}** reports an error. Check the connected valve actuator and wiring."
     }
   },
   "exceptions": {

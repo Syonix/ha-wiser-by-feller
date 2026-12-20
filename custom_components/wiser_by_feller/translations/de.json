@@ -155,6 +155,11 @@
         "name": "Firmware"
       }
     },
+    "binary_sensor": {
+      "fault": {
+        "name": "Störung"
+      }
+    },
     "select": {
       "release_channel": {
         "name": "Firmware-Releasekanal",
@@ -243,6 +248,38 @@
     "unknown_sensor_type": {
       "title": "Unbekannter Sensortyp \"{item_type}\" an Sensor {item_id}",
       "description": "Sensor \"{item_name}\" (ID: {item_id}) hat einen unbekannten Typ \"{item_type}\" und wird von dieser Integration nicht unterstützt. Er wird ignoriert, bis Unterstützung dafür hinzugefügt wird.\n\nWenn du Vorseriengeräte verwendest, melde diesen Sensortyp bitte den Maintainern der Integration, damit er hinzugefügt werden kann."
+    },
+    "device_fault_over_temperature": {
+      "title": "Übertemperatur bei {name}",
+      "description": "Das Gerät meldet eine Übertemperatur am Ausgang von **{name}**. Prüfe, ob das Gerät überlastet ist und genügend belüftet wird."
+    },
+    "device_fault_over_current": {
+      "title": "Überstrom bei {name}",
+      "description": "Das Gerät meldet einen Überstrom am Ausgang von **{name}**. Prüfe die angeschlossene Last und die Verdrahtung auf Überlast oder Kurzschluss."
+    },
+    "device_fault_rx_error": {
+      "title": "DALI-Kommunikationsfehler bei {name}",
+      "description": "Die DALI-Schnittstelle von **{name}** kann nicht mit den angeschlossenen Betriebsgeräten kommunizieren. Prüfe die DALI-Busverdrahtung und die angeschlossenen Treiber."
+    },
+    "device_fault_short_circuit": {
+      "title": "Kurzschluss bei {name}",
+      "description": "Das Gerät meldet einen Kurzschluss auf dem DALI-Bus von **{name}**. Prüfe die DALI-Busverdrahtung."
+    },
+    "device_fault_timeout": {
+      "title": "Motor-Zeitüberschreitung bei {name}",
+      "description": "Der Motor von **{name}** hat seine Endlage nicht rechtzeitig erreicht. Prüfe den Storen oder Rollladen auf Hindernisse und kalibriere ihn bei Bedarf neu."
+    },
+    "device_fault_under_current": {
+      "title": "Motor-Unterstrom bei {name}",
+      "description": "Das Gerät erkennt keinen oder zu wenig Strom am Motorausgang von **{name}**. Prüfe, ob der Motor angeschlossen ist."
+    },
+    "device_fault_sensor_error": {
+      "title": "Sensorfehler bei {name}",
+      "description": "Der Temperatursensor von **{name}** meldet einen Fehler. Prüfe den Sensoranschluss."
+    },
+    "device_fault_valve_error": {
+      "title": "Ventilfehler bei {name}",
+      "description": "Der Ventilausgang von **{name}** meldet einen Fehler. Prüfe den angeschlossenen Stellantrieb und die Verdrahtung."
     }
   },
   "exceptions": {

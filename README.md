@@ -105,6 +105,9 @@ The µGateway regularly checks the Feller cloud for new firmware and downloads i
 
 The **Firmware release channel** select on the µGateway device switches between the official and the preview release channel.
 
+### ⚠️ Device Faults
+Devices report faults of their outputs, such as an over-current, a short circuit on the DALI bus or a blind that does not reach its end position. Each load has a **Fault** problem sensor (with the fault codes as attribute), and every pending fault is also shown as a repair in Home Assistant. Faults clear automatically once the device reports the output without the error. Requires µGateway firmware 6.0.50 or newer.
+
 ### 📱 Touch Display Settings
 Devices with a touch display, such as the touch thermostat, expose their display settings as configuration entities: display brightness, display timeout and touch lock, plus the CO₂ warning and alarm levels and waking the display on a CO₂ warning on devices with a CO₂ sensor. The settings are read when the integration starts. Changes made in Home Assistant are applied immediately; changes made elsewhere (e.g. in the Wiser eSetup app) show up after reloading the integration.
 
