@@ -7,16 +7,29 @@ from homeassistant.exceptions import HomeAssistantError
 import pytest
 
 from custom_components.wiser_by_feller.coordinator import WiserCoordinator
-from custom_components.wiser_by_feller.update import WiserFirmwareUpdateEntity
+from custom_components.wiser_by_feller.update import (
+    CHANGELOG_URL,
+    WiserFirmwareUpdateEntity,
+    parse_changelog,
+)
 
 GATEWAY_FWID = "0x8694"
+GATEWAY_BUS_FWID = "0x0100"
 
 # Captured from a µGateway running 6.0.49-0 with 6.0.51-0 deployed.
 INSTALLED = [
     {"FWID": "0x0200", "FWVersion": "0x20802000", "version": "2.8.2-0"},
+    {"FWID": GATEWAY_BUS_FWID, "FWVersion": "0x20802000", "version": "2.8.2-0"},
     {"FWID": GATEWAY_FWID, "FWVersion": "0x60049000", "version": "6.0.49-0"},
 ]
 DEPLOYED = [
+    {
+        "new": True,
+        "error_status": "deployed",
+        "version": "2.9.0-0",
+        "FWVersion": "0x20900000",
+        "FWID": GATEWAY_BUS_FWID,
+    },
     {
         "new": True,
         "error_status": "deployed",
@@ -48,7 +61,7 @@ def _make_coordinator(installed=INSTALLED, deployed=DEPLOYED) -> MagicMock:
     gateway = MagicMock()
     gateway.combined_serial_number = "018634_B_000342"
     gateway.c = {"fw_id": GATEWAY_FWID}
-    gateway.a = {"fw_id": "0x0000"}
+    gateway.a = {"fw_id": GATEWAY_BUS_FWID}
     coord.gateway = gateway
     coord.gateway_info = {"sw": "6.0.49-0"}
     coord.devices = {
@@ -75,8 +88,20 @@ async def test_update_reports_pending_gateway_firmware():
     assert entity.installed_version == "6.0.49-0"
     assert entity.latest_version == "6.0.51-0"
     assert entity.release_summary == (
-        "Druckschalter (2×): 2.8.2-0 → 2.9.0-0\nµGateway: 6.0.49-0 → 6.0.51-0"
+        "New firmware is ready to install for the **µGateway** and **2 devices**."
+        " The µGateway restarts during the installation."
     )
+    with patch(
+        "custom_components.wiser_by_feller.update.WiserFirmwareUpdateEntity._async_get_changelog",
+        AsyncMock(return_value=None),
+    ):
+        notes = await entity.async_release_notes()
+    assert entity.release_url == CHANGELOG_URL
+    assert "| µGateway | 1 | 6.0.49-0 | 6.0.51-0 |" in notes
+    assert "| µGateway bus module | 1 | 2.8.2-0 | 2.9.0-0 |" in notes
+    assert notes.index("µGateway |") < notes.index("µGateway bus module |")
+    assert "| Druckschalter | 2 | 2.8.2-0 | 2.9.0-0 |" in notes
+    assert notes.index("µGateway |") < notes.index("Druckschalter |")
 
 
 async def test_update_without_pending_firmware():
@@ -89,13 +114,18 @@ async def test_update_without_pending_firmware():
     assert entity.installed_version == "6.0.49-0"
     assert entity.latest_version == "6.0.49-0"
     assert entity.release_summary is None
+    assert await entity.async_release_notes() is None
 
 
 async def test_update_with_device_firmware_only():
     """Pending device firmware alone still marks an update as available."""
-    entity = WiserFirmwareUpdateEntity(_make_coordinator(deployed=DEPLOYED[:1]))
+    entity = WiserFirmwareUpdateEntity(_make_coordinator(deployed=[DEPLOYED[1]]))
 
     await entity.async_update()
+
+    assert entity.release_summary == (
+        "New firmware is ready to install for **2 devices**."
+    )
 
     assert entity.installed_version == "6.0.49-0"
     assert entity.latest_version == "6.0.49-0 (device updates)"
@@ -128,7 +158,9 @@ async def test_install_installs_pending_fw_ids():
     with patch("custom_components.wiser_by_feller.update.asyncio.sleep", AsyncMock()):
         await entity.async_install(None, False)
 
-    coord.api.async_install_firmware.assert_awaited_once_with(["0x0200", GATEWAY_FWID])
+    coord.api.async_install_firmware.assert_awaited_once_with(
+        [GATEWAY_BUS_FWID, "0x0200", GATEWAY_FWID]
+    )
     assert coord.api.async_get_updater_installing.await_count == 3
     assert entity.in_progress is False
     entity.hass.config_entries.async_schedule_reload.assert_called_once_with("entry")
@@ -154,3 +186,91 @@ async def test_install_refused_raises():
         await entity.async_install(None, False)
 
     assert entity.in_progress is False
+
+
+CHANGELOG = """# Changelog
+
+## 6.0.51 (2026-12-07)
+
+- Release-Name:  **More Than You Know**
+
+### Features and Enhancements
+
+- Added `co2_wakeup`
+
+## 6.0.50 (2026-11-23)
+
+### Bug Fixes
+
+- Fixed cron jobs
+
+## 6.0.49 (2026-11-03)
+
+- Added motor protection
+"""
+
+
+def test_parse_changelog_returns_versions_in_range():
+    """All entries after the installed up to the latest version are returned."""
+    notes = parse_changelog(CHANGELOG, "6.0.49-0", "6.0.51-0")
+
+    assert notes.startswith("### 6.0.51 (2026-12-07)\n")
+    assert "> [!NOTE]\n> Release name: **More Than You Know**" in notes
+    assert "Release-Name" not in notes
+    assert "#### Features and Enhancements" in notes
+    assert "### 6.0.50 (2026-11-23)\n" in notes
+    assert "Fixed cron jobs" in notes
+    assert "6.0.49" not in notes
+
+
+def test_parse_changelog_keeps_other_formats():
+    """Headings and release names in another format are kept as they are."""
+    changelog = (
+        "## 6.0.52 - December\n\n- Release name: Other\n\n### Bug Fixes\n\n- Fix"
+    )
+
+    notes = parse_changelog(changelog, "6.0.51-0", "6.0.52-0")
+
+    assert notes == (
+        "### 6.0.52 - December\n\n- Release name: Other\n\n#### Bug Fixes\n\n- Fix"
+    )
+
+
+def test_parse_changelog_without_entry():
+    """Versions without a changelog entry return nothing."""
+    assert parse_changelog(CHANGELOG, "6.0.51-0", "6.0.52-0") is None
+    assert parse_changelog(CHANGELOG, "unknown", "6.0.52-0") is None
+
+
+async def test_release_notes_include_changelog(hass, aioclient_mock):
+    """The changelog of the pending µGateway version is appended once."""
+    aioclient_mock.get(
+        "https://raw.githubusercontent.com/Feller-AG/wiser-api/main/CHANGELOG.md",
+        text=CHANGELOG,
+    )
+    entity = WiserFirmwareUpdateEntity(_make_coordinator())
+    entity.hass = hass
+    await entity.async_update()
+
+    notes = await entity.async_release_notes()
+    await entity.async_release_notes()
+
+    assert "| µGateway | 1 | 6.0.49-0 | 6.0.51-0 |" in notes
+    assert "### 6.0.51 (2026-12-07)" in notes
+    assert aioclient_mock.call_count == 1
+
+
+async def test_release_notes_without_changelog(hass, aioclient_mock):
+    """The table is still shown if the changelog cannot be fetched."""
+    aioclient_mock.get(
+        "https://raw.githubusercontent.com/Feller-AG/wiser-api/main/CHANGELOG.md",
+        status=500,
+    )
+    entity = WiserFirmwareUpdateEntity(_make_coordinator())
+    entity.hass = hass
+    await entity.async_update()
+
+    notes = await entity.async_release_notes()
+
+    assert "| µGateway | 1 | 6.0.49-0 | 6.0.51-0 |" in notes
+    assert "\n---\n" not in notes

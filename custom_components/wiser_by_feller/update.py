@@ -11,11 +11,13 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 import logging
+import re
 import time
 from typing import Any
 
 from aiohttp import ClientError
 from aiowiserbyfeller import UnsuccessfulRequest
+from awesomeversion import AwesomeVersion, AwesomeVersionException
 from homeassistant.components.update import (
     UpdateDeviceClass,
     UpdateEntity,
@@ -25,6 +27,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import slugify
@@ -41,6 +44,57 @@ INSTALL_TIMEOUT = 30 * 60  # seconds
 MAX_RELEASE_SUMMARY_LENGTH = 255
 
 REQUEST_ERRORS = (ClientError, TimeoutError, UnsuccessfulRequest)
+
+CHANGELOG_URL = "https://github.com/Feller-AG/wiser-api/blob/main/CHANGELOG.md"
+CHANGELOG_RAW_URL = (
+    "https://raw.githubusercontent.com/Feller-AG/wiser-api/main/CHANGELOG.md"
+)
+CHANGELOG_SECTION = re.compile(r"^## +(\d+(?:\.\d+)+)\b.*$", re.MULTILINE)
+CHANGELOG_RELEASE_NAME = re.compile(r"^- Release-Name: +(?P<name>\S.*)$", re.MULTILINE)
+
+
+def _base_version(version: str) -> AwesomeVersion:
+    """Return a µGateway version without its build suffix (6.0.51-0 → 6.0.51)."""
+    return AwesomeVersion(version.split("-", 1)[0])
+
+
+def parse_changelog(changelog: str, installed: str, latest: str) -> str | None:
+    """Return the changelog sections after the installed up to the latest version.
+
+    Feller does not publish an entry for every version, so all sections in
+    the range are returned, newest first, with their headings one level down.
+    """
+    try:
+        lower = _base_version(installed)
+        upper = _base_version(latest)
+    except AwesomeVersionException:
+        return None
+
+    matches = list(CHANGELOG_SECTION.finditer(changelog))
+    sections = []
+    for index, match in enumerate(matches):
+        try:
+            version = AwesomeVersion(match.group(1))
+            if not lower < version <= upper:
+                continue
+        except AwesomeVersionException:
+            continue
+        end = matches[index + 1].start() if index + 1 < len(matches) else None
+        sections.append(_format_section(changelog[match.start() : end].strip()))
+
+    return "\n\n".join(sections) or None
+
+
+def _format_section(section: str) -> str:
+    """Format a changelog section for the update dialog.
+
+    The release name is shown as an info box and the headings are moved one
+    level down.
+    """
+    section = CHANGELOG_RELEASE_NAME.sub(
+        lambda m: f"> [!NOTE]\n> Release name: {m['name']}", section, count=1
+    )
+    return re.sub(r"^(#+) ", r"\1# ", section, flags=re.MULTILINE)
 
 
 async def async_setup_entry(
@@ -65,7 +119,9 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
     _attr_device_class = UpdateDeviceClass.FIRMWARE
     _attr_entity_category = EntityCategory.CONFIG
     _attr_supported_features = (
-        UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
+        UpdateEntityFeature.INSTALL
+        | UpdateEntityFeature.PROGRESS
+        | UpdateEntityFeature.RELEASE_NOTES
     )
 
     def __init__(self, coordinator: WiserCoordinator) -> None:
@@ -76,8 +132,16 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
         serial = gateway.combined_serial_number
         self._attr_unique_id = f"{slugify(serial, separator='_')}_firmware"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
-        self._gateway_fw_ids = {gateway.c.get("fw_id"), gateway.a.get("fw_id")}
+        # The µGateway runs its main firmware on the C block and a K+ bus
+        # firmware on the A block. Only the main firmware is the version the
+        # µGateway reports, so it is the one shown as installed/latest.
+        self._gateway_fw_id = gateway.c.get("fw_id")
+        self._gateway_bus_fw_id = gateway.a.get("fw_id")
+        self._gateway_fw_ids = {self._gateway_fw_id, self._gateway_bus_fw_id}
         self._pending: list[dict[str, Any]] = []
+        self._release_notes: str | None = None
+        self._changelog: dict[tuple[str, str], str | None] = {}
+        self._attr_release_url = CHANGELOG_URL
 
     async def async_update(self) -> None:
         """Fetch installed and deployed firmware from the µGateway."""
@@ -98,10 +162,7 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
         installed_by_id = {fw["FWID"]: fw["version"] for fw in installed}
         self._pending = [fw for fw in deployed if fw.get("new")]
 
-        gateway_installed = next(
-            (v for k, v in installed_by_id.items() if k in self._gateway_fw_ids),
-            None,
-        )
+        gateway_installed = installed_by_id.get(self._gateway_fw_id)
         if gateway_installed is None and self.coordinator.gateway_info is not None:
             gateway_installed = self.coordinator.gateway_info["sw"]
 
@@ -109,7 +170,7 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
             (
                 fw["version"]
                 for fw in self._pending
-                if fw["FWID"] in self._gateway_fw_ids
+                if fw["FWID"] == self._gateway_fw_id
             ),
             None,
         )
@@ -125,30 +186,109 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
         else:
             self._attr_latest_version = gateway_installed
 
-        self._attr_release_summary = self._build_release_summary(installed_by_id)
+        self._build_release_info(
+            installed_by_id,
+            any(fw["FWID"] in self._gateway_fw_ids for fw in self._pending),
+        )
 
-    def _build_release_summary(self, installed_by_id: dict[str, str]) -> str | None:
-        """List the pending firmware per component."""
+    def _build_release_info(
+        self, installed_by_id: dict[str, str], gateway_pending: bool
+    ) -> None:
+        """Summarize the pending firmware and list it per component."""
         if not self._pending:
-            return None
+            self._attr_release_summary = None
+            self._release_notes = None
+            return
 
-        lines = []
-        for fw in self._pending:
+        rows = []
+        device_count = 0
+        # List the µGateway first, then the devices in deployment order.
+        order = [self._gateway_fw_id, self._gateway_bus_fw_id]
+        for fw in sorted(
+            self._pending,
+            key=lambda fw: (
+                order.index(fw["FWID"]) if fw["FWID"] in order else len(order)
+            ),
+        ):
             fw_id = fw["FWID"]
             name, count = self._describe_fw_id(fw_id)
-            label = name if count <= 1 else f"{name} ({count}×)"
-            current = installed_by_id.get(fw_id, "?")
-            lines.append(f"{label}: {current} → {fw['version']}")
+            if fw_id not in self._gateway_fw_ids:
+                device_count += count
+            current = installed_by_id.get(fw_id, "–")
+            devices = str(count) if count else "–"
+            rows.append(f"| {name} | {devices} | {current} | {fw['version']} |")
 
-        summary = "\n".join(lines)
-        if len(summary) > MAX_RELEASE_SUMMARY_LENGTH:
-            summary = summary[: MAX_RELEASE_SUMMARY_LENGTH - 1] + "…"
-        return summary
+        targets = []
+        if gateway_pending:
+            targets.append("the **µGateway**")
+        if device_count:
+            noun = "device" if device_count == 1 else "devices"
+            targets.append(f"**{device_count} {noun}**")
+        target = " and ".join(targets) or "connected devices"
+
+        summary = f"New firmware is ready to install for {target}."
+        if gateway_pending:
+            summary += " The µGateway restarts during the installation."
+        self._attr_release_summary = summary[:MAX_RELEASE_SUMMARY_LENGTH]
+
+        self._release_notes = "\n".join(
+            [
+                summary,
+                "",
+                "| Component | Devices | Installed | New |",
+                "| --- | ---: | --- | --- |",
+                *rows,
+                "",
+                "All listed firmware is installed together. Devices can be "
+                "briefly unavailable while they update.",
+            ]
+        )
+
+    async def async_release_notes(self) -> str | None:
+        """Return the pending firmware per component and Feller's changelog."""
+        if self._release_notes is None:
+            return None
+
+        changelog = await self._async_get_changelog()
+        if changelog is None:
+            return self._release_notes
+        return f"{self._release_notes}\n\n---\n\n{changelog}"
+
+    async def _async_get_changelog(self) -> str | None:
+        """Fetch the µGateway changelog entries of the pending update."""
+        installed = self._attr_installed_version
+        latest = next(
+            (
+                fw["version"]
+                for fw in self._pending
+                if fw["FWID"] == self._gateway_fw_id
+            ),
+            None,
+        )
+        if installed is None or latest is None:
+            return None
+
+        key = (installed, latest)
+        if key not in self._changelog:
+            try:
+                session = async_get_clientsession(self.hass)
+                async with asyncio.timeout(10):
+                    response = await session.get(CHANGELOG_RAW_URL)
+                    response.raise_for_status()
+                    text = await response.text()
+            except (ClientError, TimeoutError) as err:
+                _LOGGER.debug("Unable to fetch the µGateway changelog: %s", err)
+                return None
+            self._changelog[key] = parse_changelog(text, installed, latest)
+
+        return self._changelog[key]
 
     def _describe_fw_id(self, fw_id: str) -> tuple[str, int]:
         """Return a module name and the number of devices with a firmware ID."""
-        if fw_id in self._gateway_fw_ids:
+        if fw_id == self._gateway_fw_id:
             return "µGateway", 1
+        if fw_id == self._gateway_bus_fw_id:
+            return "µGateway bus module", 1
 
         names: list[str] = []
         for device in (self.coordinator.devices or {}).values():
