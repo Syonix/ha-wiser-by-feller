@@ -101,7 +101,7 @@ Physical button presses fire a Home Assistant event you can use in automations (
 System flags are user-defined booleans on the µGateway that can be used in Wiser jobs and conditions (e.g. a holiday mode). They appear as switches in Home Assistant, and the integration provides actions to create, rename and delete them, as well as to assign them to Wiser scenes so scene button LEDs reflect the flag state. For detailed information, see the [System Flags documentation](docs/system-flags.md).
 
 ### ⬆️ Firmware Updates
-The µGateway regularly checks the Feller cloud for new firmware and downloads it in the background. Once new firmware is ready to install, the µGateway's **Firmware** update entity shows it in Home Assistant's update list, including which device types will be updated. Installing it updates the µGateway and all devices with new firmware at once. The µGateway reboots during the update, and the affected devices are briefly unavailable.
+The µGateway regularly checks the Feller cloud for new firmware and downloads it in the background. Once new firmware is ready to install, the µGateway's **Firmware** update entity shows it in Home Assistant's update list, including which device types will be updated. Its release notes list the installed and new firmware per device type, followed by [Feller's changelog](https://github.com/Feller-AG/wiser-api/blob/main/CHANGELOG.md) for all µGateway versions since the installed one. Installing it updates the µGateway and all devices with new firmware at once. The µGateway reboots during the update, and the affected devices are briefly unavailable.
 
 The **Firmware release channel** select on the µGateway device switches between the official and the preview release channel.
 
