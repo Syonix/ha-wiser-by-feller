@@ -2,7 +2,7 @@ services:
   devcontainer:
     image: mcr.microsoft.com/devcontainers/python:3.13
     volumes:
-      - ..:/workspaces/ha-wiser-by-feller:cached
+      - ${LOCAL_WORKSPACE_FOLDER:-..}:/workspaces/ha-wiser-by-feller:cached
     command: sleep infinity
 
   homeassistant:
@@ -10,8 +10,11 @@ services:
       context: ..
       dockerfile: .devcontainer/Dockerfile.ha
     volumes:
-      - ../config:/config
-      - ../custom_components/wiser_by_feller:/config/custom_components/wiser_by_feller
+      # Bind mount sources are resolved by the Docker daemon on the host. Inside the
+      # devcontainer (docker-outside-of-docker), relative paths would point at the
+      # container's /workspaces path, which does not exist on the host.
+      - ${LOCAL_WORKSPACE_FOLDER:-..}/config:/config
+      - ${LOCAL_WORKSPACE_FOLDER:-..}/custom_components/wiser_by_feller:/config/custom_components/wiser_by_feller
     ports:
       - "8123:8123"
     restart: unless-stopped
