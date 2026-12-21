@@ -274,3 +274,18 @@ async def test_release_notes_without_changelog(hass, aioclient_mock):
 
     assert "| µGateway | 1 | 6.0.49-0 | 6.0.51-0 |" in notes
     assert "\n---\n" not in notes
+
+
+async def test_added_entity_reads_firmware_in_background():
+    """The firmware is read after adding, without blocking the setup."""
+    entity = WiserFirmwareUpdateEntity(_make_coordinator())
+    entity.hass = MagicMock()
+    entity.async_schedule_update_ha_state = MagicMock()
+
+    with patch(
+        "homeassistant.components.update.UpdateEntity.async_added_to_hass",
+        AsyncMock(),
+    ):
+        await entity.async_added_to_hass()
+
+    entity.async_schedule_update_ha_state.assert_called_once_with(force_refresh=True)

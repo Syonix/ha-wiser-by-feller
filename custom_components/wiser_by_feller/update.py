@@ -108,7 +108,10 @@ async def async_setup_entry(
     if coordinator.gateway is None:
         return
 
-    async_add_entities([WiserFirmwareUpdateEntity(coordinator)], True)
+    # Not updated before adding: right after the µGateway restarted reading
+    # the firmware can take half a minute, and the entity would be missing
+    # from the update dialog that is still open until then.
+    async_add_entities([WiserFirmwareUpdateEntity(coordinator)])
 
 
 class WiserFirmwareUpdateEntity(UpdateEntity):
@@ -142,6 +145,11 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
         self._release_notes: str | None = None
         self._changelog: dict[tuple[str, str], str | None] = {}
         self._attr_release_url = CHANGELOG_URL
+
+    async def async_added_to_hass(self) -> None:
+        """Read the firmware state once the entity is added."""
+        await super().async_added_to_hass()
+        self.async_schedule_update_ha_state(force_refresh=True)
 
     async def async_update(self) -> None:
         """Fetch installed and deployed firmware from the µGateway."""
