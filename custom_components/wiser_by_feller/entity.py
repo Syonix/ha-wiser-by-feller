@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from aiowiserbyfeller import Device, Load
-from homeassistant.const import EntityCategory
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION, EntityCategory
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -13,6 +13,21 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, MANUFACTURER
 from .coordinator import WiserCoordinator, get_unique_id
 from .util import resolve_device_name
+
+# DeviceInfo accepts via_device_id since HA 2026.8; via_device is deprecated since 2026.9.
+_SUPPORTS_VIA_DEVICE_ID = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 8)
+
+
+def set_via_gateway(info: DeviceInfo, coordinator: WiserCoordinator) -> None:
+    """Link a device to the µGateway device, using the key the running HA version expects."""
+    if coordinator.gateway is None:
+        return
+
+    if _SUPPORTS_VIA_DEVICE_ID:
+        if coordinator.gateway_device_id is not None:
+            info["via_device_id"] = coordinator.gateway_device_id  # type: ignore[typeddict-unknown-key]
+    else:
+        info["via_device"] = (DOMAIN, str(coordinator.gateway.combined_serial_number))
 
 
 class WiserEntity(CoordinatorEntity["WiserCoordinator"]):
@@ -79,12 +94,6 @@ class WiserEntity(CoordinatorEntity["WiserCoordinator"]):
             else self._device.a["fw_version"]
         )
         area = None if self._room is None else self._room["name"]
-        via: tuple[str, str] | None = (
-            (DOMAIN, str(self.coordinator.gateway.combined_serial_number))
-            if self.coordinator.gateway is not None
-            else None
-        )
-
         info = DeviceInfo(
             identifiers={
                 (
@@ -100,8 +109,7 @@ class WiserEntity(CoordinatorEntity["WiserCoordinator"]):
             serial_number=self._device.combined_serial_number,
             suggested_area=area,
         )
-        if via is not None:
-            info["via_device"] = via
+        set_via_gateway(info, self.coordinator)
         return info
 
     @callback

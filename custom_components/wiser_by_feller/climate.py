@@ -20,7 +20,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, MANUFACTURER
 from .coordinator import WiserCoordinator
-from .entity import WiserEntity
+from .entity import WiserEntity, set_via_gateway
 
 PARALLEL_UPDATES = 0
 _LOGGER = logging.getLogger(__name__)
@@ -89,11 +89,6 @@ class WiserHvacGroupDeviceEntity:
             return None
 
         area = None if self._room is None else self._room["name"]
-        via: tuple[str, str] | None = (
-            (DOMAIN, str(self.coordinator.gateway.combined_serial_number))
-            if self.coordinator.gateway is not None
-            else None
-        )
 
         info = DeviceInfo(
             identifiers={
@@ -107,8 +102,7 @@ class WiserHvacGroupDeviceEntity:
             model="HVAC Group",
             suggested_area=area,
         )
-        if via is not None:
-            info["via_device"] = via
+        set_via_gateway(info, self.coordinator)
         return info
 
 

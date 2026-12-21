@@ -757,7 +757,7 @@ async def async_setup_gateway(
             area = coord.rooms[load.room].get("name")
 
     device_registry = dr.async_get(hass)
-    device_registry.async_get_or_create(
+    gateway_device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         configuration_url=f"http://{coord.api_host}",
         identifiers={(DOMAIN, gateway_identifier)},
@@ -768,3 +768,4 @@ async def async_setup_gateway(
         hw_version=hw_version,
         suggested_area=area,
     )
+    coord.gateway_device_id = gateway_device.id
