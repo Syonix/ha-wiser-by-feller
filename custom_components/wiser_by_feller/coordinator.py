@@ -99,6 +99,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         self._rooms: dict[int, Any] | None = None
         self._gateway: Any = None
         self._gateway_info: dict[str, Any] | None = None
+        self.gateway_device_id: str | None = None
         self._managed_buttons: dict[int, Any] | None = None
         self._device_faults: dict[str, dict[tuple[int, str], str]] | None = None
         self._touch_displays: dict[str, dict[str, Any]] | None = None
