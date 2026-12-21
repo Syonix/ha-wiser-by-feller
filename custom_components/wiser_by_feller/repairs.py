@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 import voluptuous as vol
 
-from .const import DOMAIN
+from .const import DOMAIN, FELLER_MISSING_DATA_ISSUE_URL, MISSING_DATA_ISSUE_URL
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,7 +37,11 @@ class MissingDeviceDataRepairFlow(RepairsFlow):
     def __init__(self, data: dict[str, Any]) -> None:
         """Initialize the repair flow."""
         self._data = data
-        self._placeholders: dict[str, str] = {"device_id": data.get("device_id") or ""}
+        self._placeholders: dict[str, str] = {
+            "device_id": data.get("device_id") or "",
+            "feller_issue_url": FELLER_MISSING_DATA_ISSUE_URL,
+            "integration_issue_url": MISSING_DATA_ISSUE_URL,
+        }
         # Older firmware lacks the automatic refresh endpoint; fall back to a
         # reload-only flow. Default to the automatic fix for backwards
         # compatibility with issues filed before this flag existed.
