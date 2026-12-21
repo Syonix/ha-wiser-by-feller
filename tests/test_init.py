@@ -18,6 +18,7 @@ from custom_components.wiser_by_feller.const import (
     CONF_IMPORTUSER,
     DOMAIN,
     IMPORT_USER_UNKNOWN,
+    LED_CONTROL_DOCS_URL,
     MIN_FIRMWARE_MANAGED_BUTTONS,
 )
 
@@ -363,7 +364,11 @@ async def test_find_button_unmanaged_button_raises(
         )
 
     assert exc.value.translation_key == "unmanaged_button"
-    assert exc.value.translation_placeholders == {"device": "00019edc", "channel": "0"}
+    assert exc.value.translation_placeholders == {
+        "device": "00019edc",
+        "channel": "0",
+        "led_docs_url": LED_CONTROL_DOCS_URL,
+    }
 
 
 async def test_find_button_register_unmanaged_registers_and_resolves(

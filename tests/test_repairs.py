@@ -8,7 +8,11 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.wiser_by_feller.const import DOMAIN
+from custom_components.wiser_by_feller.const import (
+    DOMAIN,
+    FELLER_MISSING_DATA_ISSUE_URL,
+    MISSING_DATA_ISSUE_URL,
+)
 from custom_components.wiser_by_feller.repairs import (
     MissingDeviceDataRepairFlow,
     async_create_fix_flow,
@@ -51,7 +55,11 @@ async def test_first_step_explains_problem(hass):
     assert result["step_id"] == "init"
     # Without a schema the frontend skips the dialog and submits immediately.
     assert result["data_schema"] is not None
-    assert result["description_placeholders"] == {"device_id": "00254a0"}
+    assert result["description_placeholders"] == {
+        "device_id": "00254a0",
+        "feller_issue_url": FELLER_MISSING_DATA_ISSUE_URL,
+        "integration_issue_url": MISSING_DATA_ISSUE_URL,
+    }
 
 
 async def test_explanation_advances_to_confirm_without_fixing(hass):

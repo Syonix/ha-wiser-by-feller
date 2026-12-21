@@ -23,6 +23,7 @@ from .const import (
     CONF_IMPORTUSER,
     DOMAIN,
     IMPORT_USER_UNKNOWN,
+    LED_CONTROL_DOCS_URL,
     LED_OFF_COLOR,
     MANUFACTURER,
     MIN_FIRMWARE_BUTTON_LED_OVERRIDE,
@@ -439,6 +440,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 translation_placeholders={
                     "device": str(device),
                     "channel": str(channel),
+                    "led_docs_url": LED_CONTROL_DOCS_URL,
                 },
             )
 

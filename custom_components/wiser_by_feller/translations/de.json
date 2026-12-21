@@ -178,12 +178,11 @@
   "issues": {
     "missing_device_data": {
       "title": "Unvollständige Gerätedaten für Gerät {device_id}",
-      "description": "Das µGateway hat unvollständige Daten für Gerät **{device_id}** zurückgegeben (fehlende Felder wie Seriennummer oder Firmware-Version). Dies kann zu nicht eindeutigen Geräte-IDs führen und wurde in [Feller-AG/wiser-api#43](https://github.com/Feller-AG/wiser-api/issues/43) dokumentiert. Die Integration wurde pausiert, um Datenbeschädigung zu verhindern.\n\nÖffne diese Reparatur, um das Problem zu beheben.",
       "fix_flow": {
         "step": {
           "init": {
             "title": "Unvollständige Gerätedaten",
-            "description": "Das µGateway hat unvollständige Daten für Gerät **{device_id}** zurückgegeben (fehlende Felder wie Seriennummer oder Firmware-Version). Dies kann zu nicht eindeutigen Geräte-IDs führen und wurde in [Feller-AG/wiser-api#43](https://github.com/Feller-AG/wiser-api/issues/43) dokumentiert. Die Integration wurde pausiert, um Datenbeschädigung zu verhindern.\n\nDie Behebung fordert das µGateway auf, das Gerät erneut einzulesen, und lädt anschliessend die Integration neu. Klicke auf **Weiter**, um die Behebung zu prüfen, oder schliesse diesen Dialog, um nichts zu tun.",
+            "description": "Das µGateway hat unvollständige Daten für Gerät **{device_id}** zurückgegeben (fehlende Felder wie Seriennummer oder Firmware-Version). Dies kann zu nicht eindeutigen Geräte-IDs führen und wurde in [Feller-AG/wiser-api#43]({feller_issue_url}) dokumentiert. Die Integration wurde pausiert, um Datenbeschädigung zu verhindern.\n\nDie Behebung fordert das µGateway auf, das Gerät erneut einzulesen, und lädt anschliessend die Integration neu. Klicke auf **Weiter**, um die Behebung zu prüfen, oder schliesse diesen Dialog, um nichts zu tun.",
             "submit": "Weiter"
           },
           "confirm": {
@@ -193,7 +192,7 @@
           },
           "reload": {
             "title": "Unvollständige Gerätedaten",
-            "description": "Das µGateway hat unvollständige Daten für Gerät **{device_id}** zurückgegeben (fehlende Felder wie Seriennummer oder Firmware-Version), was zu nicht eindeutigen Geräte-IDs führen kann. Details findest du in [Issue #48](https://github.com/Syonix/ha-wiser-by-feller/issues/48) und [Feller-AG/wiser-api#43](https://github.com/Feller-AG/wiser-api/issues/43).\n\nDie Firmware deines µGateways ist älter als **6.0.40**, daher kann die Integration keine automatische Datenaktualisierung auslösen. Um das Problem zu beheben, versuche eine der folgenden Möglichkeiten:\n\n- **Aktualisiere die µGateway-Firmware** auf 6.0.40 oder neuer und öffne anschliessend diese Reparatur erneut, um die automatische Behebung zu verwenden.\n- **Trenne das betroffene Gerät kurz vom Strom**, damit das µGateway seine Daten neu einliest.\n- Aktiviere **Fehlende µGateway-Daten zulassen** in den Integrationseinstellungen, um diese Prüfung zu umgehen (nur wenn du weisst, was du tust).\n\nNachdem du eine der oben genannten Möglichkeiten ausprobiert hast, klicke auf **Neu laden**, um die Integration neu zu laden und die Gerätedaten erneut zu prüfen.",
+            "description": "Das µGateway hat unvollständige Daten für Gerät **{device_id}** zurückgegeben (fehlende Felder wie Seriennummer oder Firmware-Version), was zu nicht eindeutigen Geräte-IDs führen kann. Details findest du in [Issue #48]({integration_issue_url}) und [Feller-AG/wiser-api#43]({feller_issue_url}).\n\nDie Firmware deines µGateways ist älter als **6.0.40**, daher kann die Integration keine automatische Datenaktualisierung auslösen. Um das Problem zu beheben, versuche eine der folgenden Möglichkeiten:\n\n- **Aktualisiere die µGateway-Firmware** auf 6.0.40 oder neuer und öffne anschliessend diese Reparatur erneut, um die automatische Behebung zu verwenden.\n- **Trenne das betroffene Gerät kurz vom Strom**, damit das µGateway seine Daten neu einliest.\n- Aktiviere **Fehlende µGateway-Daten zulassen** in den Integrationseinstellungen, um diese Prüfung zu umgehen (nur wenn du weisst, was du tust).\n\nNachdem du eine der oben genannten Möglichkeiten ausprobiert hast, klicke auf **Neu laden**, um die Integration neu zu laden und die Gerätedaten erneut zu prüfen.",
             "submit": "Neu laden"
           }
         },
@@ -241,7 +240,7 @@
       "message": "Es sind mehrere µGateways konfiguriert. Wähle im Feld µGateway aus, welches verwendet werden soll."
     },
     "unmanaged_button": {
-      "message": "Diese Taste ist auf dem µGateway nicht registriert (Gerät {device}, Kanal {channel}). Registriere sie mit dem Dienst register_button oder führe \"Taste finden\" mit aktivierter Option \"Nicht verwaltete Taste registrieren\" erneut aus. Weitere Informationen findest du in der LED-Control-Dokumentation: https://github.com/Syonix/ha-wiser-by-feller/blob/main/docs/led-control.md"
+      "message": "Diese Taste ist auf dem µGateway nicht registriert (Gerät {device}, Kanal {channel}). Registriere sie mit dem Dienst register_button oder führe \"Taste finden\" mit aktivierter Option \"Nicht verwaltete Taste registrieren\" erneut aus. Weitere Informationen findest du in der LED-Control-Dokumentation: {led_docs_url}"
     },
     "button_register_failed": {
       "message": "Taste konnte nicht registriert werden: {error}"

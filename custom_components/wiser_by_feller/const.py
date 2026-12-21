@@ -53,3 +53,10 @@ BUTTON_POSITIONS: dict[int, tuple[str, ...]] = {
 SELF_DESCRIBING_FRONT_HW_TYPES = {
     0x09,  # Touch display fronts
 }
+
+# Links shown in translated messages, passed as placeholders
+FELLER_MISSING_DATA_ISSUE_URL = "https://github.com/Feller-AG/wiser-api/issues/43"
+MISSING_DATA_ISSUE_URL = "https://github.com/Syonix/ha-wiser-by-feller/issues/48"
+LED_CONTROL_DOCS_URL = (
+    "https://github.com/Syonix/ha-wiser-by-feller/blob/main/docs/led-control.md"
+)
