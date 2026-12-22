@@ -133,19 +133,19 @@ def test_hvac_action_off():
 
 
 def test_current_temperature():
-    """current_temperature reflects the group's ambient_temperature."""
+    """native_current_temperature reflects the group's ambient_temperature."""
     group = _make_hvac_group()
     group.ambient_temperature = 20.5
     entity = WiserHvacGroupEntity(_make_coordinator(), group, _make_thermostat(), None)
-    assert entity.current_temperature == 20.5
+    assert entity.native_current_temperature == 20.5
 
 
 def test_target_temperature():
-    """target_temperature reflects the group's target_temperature."""
+    """native_target_temperature reflects the group's target_temperature."""
     group = _make_hvac_group()
     group.target_temperature = 21.0
     entity = WiserHvacGroupEntity(_make_coordinator(), group, _make_thermostat(), None)
-    assert entity.target_temperature == 21.0
+    assert entity.native_target_temperature == 21.0
 
 
 def test_min_max_temp():

@@ -14,6 +14,7 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -24,6 +25,9 @@ from .entity import WiserEntity, set_via_gateway
 
 PARALLEL_UPDATES = 0
 _LOGGER = logging.getLogger(__name__)
+
+# ClimateEntity reads native_* temperature properties since HA 2026.11.
+_SUPPORTS_NATIVE_TEMPERATURE = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 11)
 
 
 def resolve_room(coordinator: WiserCoordinator, group: HvacGroup) -> dict | None:
@@ -180,12 +184,12 @@ class WiserHvacGroupEntity(WiserHvacGroupDeviceEntity, WiserEntity, ClimateEntit
         return None
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self._hvac_group.ambient_temperature
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         return self._hvac_group.target_temperature
 
@@ -205,9 +209,14 @@ class WiserHvacGroupEntity(WiserHvacGroupDeviceEntity, WiserEntity, ClimateEntit
         return self._hvac_group.max_temperature
 
     @property
-    def temperature_unit(self) -> str:
+    def native_temperature_unit(self) -> str:
         """Return the unit of measurement used by the platform."""
         return UNIT_TEMPERATURE_CELSIUS
+
+    if not _SUPPORTS_NATIVE_TEMPERATURE:
+        current_temperature = native_current_temperature
+        target_temperature = native_target_temperature
+        temperature_unit = native_temperature_unit
 
     async def async_set_hvac_mode(self, hvac_mode):
         """Set new target hvac mode."""
