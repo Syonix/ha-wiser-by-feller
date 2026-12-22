@@ -1,6 +1,7 @@
 """Tests for sensor platform entities."""
 
 from datetime import datetime
+import logging
 from unittest.mock import MagicMock, patch
 
 from aiowiserbyfeller import (
@@ -41,6 +42,7 @@ from custom_components.wiser_by_feller.sensor import (
     WiserTemperatureSensorEntity,
     WiserWindowSensorEntity,
     WiserWindSpeedSensorEntity,
+    async_setup_entry as async_setup_sensor_entry,
 )
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -159,6 +161,115 @@ def test_system_health_entity_reads_value_fn():
     desc = next(d for d in GW_SENSORS if d.key == "flash_free")
     entity = WiserSystemHealthEntity(coord, desc)
     assert entity.native_value == 123456
+
+
+def test_system_health_entity_uses_title_when_no_gateway():
+    """System health entity falls back to config entry title when gateway is None."""
+    coord = _make_coordinator()
+    coord.gateway = None
+    coord.config_entry = MagicMock(title="Test Wiser")
+    desc = next(d for d in GW_SENSORS if d.key == "flash_free")
+    entity = WiserSystemHealthEntity(coord, desc)
+    assert entity.unique_id == "test_wiser_flash_free"
+    assert entity.coordinator_context == "test_wiser_flash_free"
+    assert entity.device_info == {"identifiers": {(DOMAIN, "Test Wiser")}}
+
+
+def test_last_reboot_entity_uses_title_when_no_gateway():
+    """Last reboot entity falls back to config entry title when gateway is None."""
+    coord = _make_coordinator()
+    coord.gateway = None
+    coord.config_entry = MagicMock(title="Test Wiser")
+    entity = WiserLastRebootEntity(coord)
+    assert entity.unique_id == "test_wiser_last_reboot"
+    assert entity.coordinator_context == "test_wiser_last_reboot"
+    assert entity.device_info == {"identifiers": {(DOMAIN, "Test Wiser")}}
+
+
+async def test_sensor_setup_entry_without_gateway_adds_gateway_and_weather_sensors(
+    hass, mock_config_entry, mock_coordinator, caplog
+):
+    """Setup succeeds when gateway is None, logs once, and adds all expected entities."""
+    weather_device = _make_device()
+    weather_device.id = "0000b123"
+    weather_device.c = {
+        "comm_ref": "3440.B.1.REG",
+        "comm_name": "Wetterstation REG-Modul",
+        "fw_version": "0x00501a30",
+    }
+    weather_device.c_name = "Wetterstation REG-Modul"
+
+    temp_sensor = _make_sensor(
+        Temperature, sensor_id=16, device_id=weather_device.id, channel=0
+    )
+    temp_sensor.value_temperature = 12.5
+    bright_sensor = _make_sensor(
+        Brightness, sensor_id=17, device_id=weather_device.id, channel=2
+    )
+    bright_sensor.value_brightness = 15000.0
+    wind_sensor = _make_sensor(
+        Wind, sensor_id=18, device_id=weather_device.id, channel=3
+    )
+    wind_sensor.value_wind_speed = 3
+    rain_sensor = _make_sensor(
+        Rain, sensor_id=19, device_id=weather_device.id, channel=4
+    )
+    rain_sensor.value_rain = False
+    hail_sensor = _make_sensor(
+        Hail, sensor_id=20, device_id=weather_device.id, channel=5
+    )
+    hail_sensor.value_hail = False
+
+    mock_coordinator.gateway = None
+    mock_coordinator.gateway_api_major_version = 6
+    mock_coordinator.devices = {weather_device.id: weather_device}
+    mock_coordinator.sensors = {
+        16: temp_sensor,
+        17: bright_sensor,
+        18: wind_sensor,
+        19: rain_sensor,
+        20: hail_sensor,
+    }
+    mock_coordinator.states = {}
+    mock_coordinator.rooms = {}
+    mock_coordinator.assigned_thermostats = {}
+
+    mock_config_entry.add_to_hass(hass)
+    mock_config_entry.runtime_data = mock_coordinator
+
+    added = []
+    with caplog.at_level(
+        logging.WARNING, logger="custom_components.wiser_by_feller.sensor"
+    ):
+        await async_setup_sensor_entry(hass, mock_config_entry, added.extend)
+
+    warnings = [
+        r
+        for r in caplog.records
+        if r.name == "custom_components.wiser_by_feller.sensor"
+        and r.levelname == "WARNING"
+        and "Allow missing µGateway data" in r.message
+    ]
+    assert len(warnings) == 1
+
+    gw_health = [e for e in added if isinstance(e, WiserSystemHealthEntity)]
+    last_reboot = [e for e in added if isinstance(e, WiserLastRebootEntity)]
+    assert len(gw_health) == len(GW_SENSORS)
+    assert len(last_reboot) == 1
+
+    for entity in [*gw_health, *last_reboot]:
+        assert entity.unique_id.startswith("test_wiser_")
+        assert entity.coordinator_context.startswith("test_wiser_")
+        assert entity.device_info == {"identifiers": {(DOMAIN, "Test Wiser")}}
+
+    weather_entities = {type(e) for e in added}
+    assert {
+        WiserTemperatureSensorEntity,
+        WiserIlluminanceSensorEntity,
+        WiserWindSpeedSensorEntity,
+        WiserRainSensorEntity,
+        WiserHailSensorEntity,
+    }.issubset(weather_entities)
 
 
 # ── WiserTemperatureSensorEntity ──────────────────────────────────────────────

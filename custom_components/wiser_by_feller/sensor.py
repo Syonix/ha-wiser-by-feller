@@ -219,6 +219,14 @@ async def _async_migrate_sensor_unique_ids(
     await er.async_migrate_entries(hass, entry.entry_id, _migrate)
 
 
+def _gateway_identifier(coordinator: WiserCoordinator) -> str:
+    """Return the gateway identifier, falling back to the config entry title."""
+    if coordinator.gateway is not None:
+        return coordinator.gateway.combined_serial_number
+    assert coordinator.config_entry is not None
+    return coordinator.config_entry.title
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -233,6 +241,14 @@ async def async_setup_entry(
     assert coordinator.devices is not None
     assert coordinator.states is not None
     assert coordinator.rooms is not None
+
+    if coordinator.gateway is None:
+        _LOGGER.warning(
+            "The gateway device is not recognized in the coordinator. This can happen if the "
+            '"Allow missing µGateway data" option is set and leads to non-unique gateway '
+            "sensor identifiers. Please fix the root cause and disable the option."
+        )
+
     entities: list[SensorEntity | BinarySensorEntity] = [
         WiserSystemHealthEntity(coordinator, description)
         for description in GW_SENSORS
@@ -317,8 +333,7 @@ class WiserSystemHealthEntity(CoordinatorEntity["WiserCoordinator"], SensorEntit
     ) -> None:
         """Set up the entity."""
         super().__init__(coordinator, entity_description)
-        assert coordinator.gateway is not None
-        self.gateway = coordinator.gateway.combined_serial_number
+        self.gateway = _gateway_identifier(coordinator)
         slugify_gateway = slugify(f"{self.gateway}", separator="_")
         self.entity_description = entity_description
         self._attr_translation_key = entity_description.key
@@ -345,8 +360,7 @@ class WiserLastRebootEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity)
     def __init__(self, coordinator: WiserCoordinator) -> None:
         """Set up the entity."""
         super().__init__(coordinator)
-        assert coordinator.gateway is not None
-        self.gateway = coordinator.gateway.combined_serial_number
+        self.gateway = _gateway_identifier(coordinator)
         slugify_gateway = slugify(f"{self.gateway}", separator="_")
         self._attr_translation_key = "last_reboot"
         self._attr_unique_id = self.coordinator_context = (
