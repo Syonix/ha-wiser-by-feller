@@ -32,7 +32,6 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    CONCENTRATION_PARTS_PER_MILLION,
     LIGHT_LUX,
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
@@ -51,7 +50,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 from slugify import slugify
 
-from .const import DOMAIN
+from .const import DOMAIN, UNIT_PARTS_PER_MILLION
 from .coordinator import WiserCoordinator
 from .entity import WiserEntity
 from .firmware import WiserFirmwareDeploymentCoordinator
@@ -549,7 +548,7 @@ class WiserCo2SensorEntity(WiserSensorEntity, SensorEntity):
     @property
     def native_unit_of_measurement(self) -> str | None:
         """Return the unit of CO2 concentration."""
-        return CONCENTRATION_PARTS_PER_MILLION
+        return UNIT_PARTS_PER_MILLION
 
 
 class WiserWindSpeedSensorEntity(WiserSensorEntity, SensorEntity):

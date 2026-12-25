@@ -1,5 +1,16 @@
 """Constants for the Wiser by Feller integration."""
 
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
+
+# UnitOfRatio exists since HA 2026.7; CONCENTRATION_PARTS_PER_MILLION is
+# deprecated since 2026.12.
+if (MAJOR_VERSION, MINOR_VERSION) >= (2026, 7):
+    from homeassistant.const import UnitOfRatio
+
+    UNIT_PARTS_PER_MILLION: str = UnitOfRatio.PARTS_PER_MILLION
+else:
+    pass
+
 DOMAIN = "wiser_by_feller"
 DEFAULT_API_USER = "homeassistant"
 DEFAULT_IMPORT_USER = "admin"
