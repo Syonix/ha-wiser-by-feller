@@ -21,7 +21,7 @@ import websockets
 
 async def onButtonEvent(*argv):
     button_cmd, button_type, button_id = argv
-    await websockets.push_event('/api', {
+    await websockets.Connection.push_event('/api', {
         "button": {
             "id": button_id,
             "cmd": {"event": button_cmd, "type": button_type},
