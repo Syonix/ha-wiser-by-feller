@@ -16,6 +16,8 @@ from .util import resolve_device_name
 
 # DeviceInfo accepts via_device_id since HA 2026.8; via_device is deprecated since 2026.9.
 _SUPPORTS_VIA_DEVICE_ID = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 8)
+# DeviceInfo is a dataclass since HA 2026.11; dict access is deprecated since 2026.12.
+_DEVICE_INFO_IS_DATACLASS = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 11)
 
 
 def set_via_gateway(info: DeviceInfo, coordinator: WiserCoordinator) -> None:
@@ -24,8 +26,12 @@ def set_via_gateway(info: DeviceInfo, coordinator: WiserCoordinator) -> None:
         return
 
     if _SUPPORTS_VIA_DEVICE_ID:
-        if coordinator.gateway_device_id is not None:
-            info["via_device_id"] = coordinator.gateway_device_id  # type: ignore[typeddict-unknown-key]
+        if coordinator.gateway_device_id is None:
+            return
+        if _DEVICE_INFO_IS_DATACLASS:
+            info.via_device_id = coordinator.gateway_device_id
+        else:
+            info["via_device_id"] = coordinator.gateway_device_id
     else:
         info["via_device"] = (DOMAIN, str(coordinator.gateway.combined_serial_number))
 
