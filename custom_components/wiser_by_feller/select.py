@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from http import HTTPStatus
 import logging
 
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientResponseError
 from aiowiserbyfeller import HvacGroup, UnsuccessfulRequest
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -57,8 +59,11 @@ async def async_setup_entry(
     coordinator: WiserCoordinator = entry.runtime_data
 
     if coordinator.gateway is not None:
-        # Polls on its own, so fetch its state before adding it.
-        async_add_entities([WiserReleaseChannelEntity(coordinator)], True)
+        if await _async_supports_release_channel(coordinator):
+            # Polls on its own, so fetch its state before adding it.
+            async_add_entities([WiserReleaseChannelEntity(coordinator)], True)
+        else:
+            _async_remove_release_channel_entity(hass, coordinator)
 
     entities: list[WiserHvacOperationEntity] = []
     for group_id, exclude in (coordinator.hvac_group_operations or {}).items():
@@ -76,6 +81,40 @@ async def async_setup_entry(
         async_add_entities(entities)
 
 
+async def _async_supports_release_channel(coordinator: WiserCoordinator) -> bool:
+    """Return False if the µGateway has no release channels, like Gen A ones.
+
+    Other errors keep the entity, which then shows as unavailable.
+    """
+    try:
+        await coordinator.api.async_get_updates_channel()
+    except ClientResponseError as err:
+        if err.status == HTTPStatus.NOT_FOUND:
+            _LOGGER.debug("µGateway does not support firmware release channels")
+            return False
+    except REQUEST_ERRORS:
+        pass
+    return True
+
+
+def _release_channel_unique_id(coordinator: WiserCoordinator) -> str:
+    assert coordinator.gateway is not None
+    serial = coordinator.gateway.combined_serial_number
+    return f"{slugify(serial, separator='_')}_release_channel"
+
+
+def _async_remove_release_channel_entity(
+    hass: HomeAssistant, coordinator: WiserCoordinator
+) -> None:
+    """Remove the select created by versions that did not check for support."""
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(
+        "select", DOMAIN, _release_channel_unique_id(coordinator)
+    )
+    if entity_id is not None:
+        registry.async_remove(entity_id)
+
+
 class WiserReleaseChannelEntity(SelectEntity):
     """Firmware release channel of the µGateway installation."""
 
@@ -89,7 +128,7 @@ class WiserReleaseChannelEntity(SelectEntity):
         assert coordinator.gateway is not None
         self.coordinator = coordinator
         serial = coordinator.gateway.combined_serial_number
-        self._attr_unique_id = f"{slugify(serial, separator='_')}_release_channel"
+        self._attr_unique_id = _release_channel_unique_id(coordinator)
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
 
     async def async_update(self) -> None:
