@@ -8,7 +8,6 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-import voluptuous as vol
 
 from custom_components.wiser_by_feller import (
     async_remove_stale_devices,
@@ -21,6 +20,7 @@ from custom_components.wiser_by_feller.const import (
     LED_CONTROL_DOCS_URL,
     MIN_FIRMWARE_MANAGED_BUTTONS,
 )
+from custom_components.wiser_by_feller.validation import vol
 
 # ── setup ────────────────────────────────────────────────────────────────────
 
