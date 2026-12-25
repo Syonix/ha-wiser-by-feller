@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from aiohttp import ClientResponseError, ConnectionTimeoutError
+from aiohttp import ClientResponseError, ConnectionTimeoutError, InvalidUrlClientError
 from aiohttp.client_exceptions import ClientError
 from aiowiserbyfeller import (
     Auth,
@@ -120,6 +120,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except ConnectionTimeoutError:
                 errors["base"] = "connection_timeout"
                 _LOGGER.exception("Connection timeout")
+            except InvalidUrlClientError:
+                errors["base"] = "invalid_host"
             except Exception as e:
                 errors["base"] = (
                     f"Unexpected error while trying to connect: {type(e)} {e}"
@@ -247,6 +249,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except ConnectionTimeoutError:
                 errors["base"] = "connection_timeout"
                 _LOGGER.exception("Connection timeout")
+            except InvalidUrlClientError:
+                errors["base"] = "invalid_host"
             except Exception:
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
