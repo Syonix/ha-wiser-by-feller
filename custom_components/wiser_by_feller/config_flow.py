@@ -23,7 +23,6 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
-import voluptuous as vol
 
 from .const import (
     CONF_IMPORTUSER,
@@ -34,6 +33,7 @@ from .const import (
     OPTIONS_ALLOW_MISSING_GATEWAY_DATA,
 )
 from .exceptions import CannotConnect, InvalidAuth
+from .validation import vol
 
 _LOGGER = logging.getLogger(__name__)
 

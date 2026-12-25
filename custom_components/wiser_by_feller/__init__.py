@@ -17,7 +17,6 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.typing import ConfigType
-import voluptuous as vol
 
 from .const import (
     CONF_IMPORTUSER,
@@ -32,6 +31,7 @@ from .const import (
 )
 from .coordinator import WiserCoordinator
 from .firmware import WiserFirmwareDeploymentCoordinator
+from .validation import vol
 
 _LOGGER = logging.getLogger(__name__)
 

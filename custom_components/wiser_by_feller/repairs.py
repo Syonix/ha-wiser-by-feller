@@ -12,9 +12,9 @@ from homeassistant.components.repairs import RepairsFlow
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
-import voluptuous as vol
 
 from .const import DOMAIN, FELLER_MISSING_DATA_ISSUE_URL, MISSING_DATA_ISSUE_URL
+from .validation import vol
 
 _LOGGER = logging.getLogger(__name__)
 
