@@ -10,6 +10,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.wiser_by_feller import (
+    _device_config_entry_ids,
     async_remove_stale_devices,
     async_setup_gateway,
 )
@@ -950,3 +951,19 @@ async def test_unassign_scene_flag_delegates(hass, setup_integration, mock_coord
 
     mock_coordinator.async_unassign_scene_flag.assert_awaited_once_with(100, 3)
     assert response == {"job_id": 100, "flag_values": []}
+
+
+def test_device_config_entry_ids_of_device():
+    """A device belongs to its single config entry."""
+    device = MagicMock(config_entry_id="entry", is_composite_device=False)
+
+    assert _device_config_entry_ids(device) == {"entry"}
+
+
+def test_device_config_entry_ids_of_composite_device():
+    """A composite device restored from a pre-2026.8 device id spans several entries."""
+    device = MagicMock(
+        config_entry_id=None, is_composite_device=True, config_entries={"a", "b"}
+    )
+
+    assert _device_config_entry_ids(device) == {"a", "b"}
