@@ -74,10 +74,7 @@ def _make_coordinator(installed=INSTALLED, deployed=DEPLOYED) -> MagicMock:
     coord.api.async_get_updater_deployed = AsyncMock(return_value=deployed)
     coord.api.async_install_firmware = AsyncMock()
     coord.api.async_get_updater_installing = AsyncMock(return_value=[])
-    coord.api.async_get_updates_status = AsyncMock(
-        return_value={"last_result": {"status": "success"}, "update_in_progress": False}
-    )
-    coord.api.async_trigger_updates_check = AsyncMock()
+    coord.firmware_deployment = None
     return coord
 
 
@@ -318,45 +315,37 @@ async def test_added_entity_reads_firmware_in_background():
     entity.async_schedule_update_ha_state.assert_called_once_with(force_refresh=True)
 
 
-async def test_update_triggers_check_after_restart():
-    """Without a check since the µGateway restarted, the entity triggers one."""
+async def test_update_reads_firmware_when_deployment_finishes():
+    """When the deployment finishes, the deployed firmware is read again."""
     coord = _make_coordinator()
-    coord.api.async_get_updates_status.return_value = {
-        "last_result": None,
-        "update_in_progress": False,
-    }
+    deployment = MagicMock()
+    deployment.data = object()
+    coord.firmware_deployment = deployment
+    entity = WiserFirmwareUpdateEntity(coord)
+    entity.hass = MagicMock()
+    entity.async_schedule_update_ha_state = MagicMock()
+    entity.async_on_remove = MagicMock()
+
+    with patch("homeassistant.components.update.UpdateEntity.async_added_to_hass"):
+        await entity.async_added_to_hass()
+    listener = deployment.async_add_listener.call_args.args[0]
+    entity.async_schedule_update_ha_state.reset_mock()
+
+    listener()  # still deploying
+    entity.async_schedule_update_ha_state.assert_not_called()
+
+    deployment.data = None
+    listener()  # finished
+    entity.async_schedule_update_ha_state.assert_called_once_with(force_refresh=True)
+
+
+async def test_update_waits_for_deployment():
+    """Firmware deployed while the deployment is still running is not offered."""
+    coord = _make_coordinator()
+    coord.firmware_deployment = MagicMock(data=object())
     entity = WiserFirmwareUpdateEntity(coord)
 
     await entity.async_update()
 
-    coord.api.async_trigger_updates_check.assert_awaited_once()
-
-
-@pytest.mark.parametrize(
-    "status",
-    [
-        {"last_result": {"status": "success"}, "update_in_progress": False},
-        {"last_result": None, "update_in_progress": True},
-    ],
-)
-async def test_update_does_not_trigger_check(status):
-    """A finished or running check is not triggered again."""
-    coord = _make_coordinator()
-    coord.api.async_get_updates_status.return_value = status
-    entity = WiserFirmwareUpdateEntity(coord)
-
-    await entity.async_update()
-
-    coord.api.async_trigger_updates_check.assert_not_awaited()
-
-
-async def test_update_without_updates_status():
-    """Gen A µGateways without the update status endpoint still report firmware."""
-    coord = _make_coordinator()
-    coord.api.async_get_updates_status.side_effect = UnsuccessfulRequest("404")
-    entity = WiserFirmwareUpdateEntity(coord)
-
-    await entity.async_update()
-
-    assert entity.available is True
-    assert entity.latest_version == "6.0.51-0"
+    assert entity.latest_version == entity.installed_version
+    assert entity.release_summary is None

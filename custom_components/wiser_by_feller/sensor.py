@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 import logging
+from typing import Any
 
 from aiowiserbyfeller import (
     Brightness,
@@ -53,6 +54,7 @@ from slugify import slugify
 from .const import DOMAIN
 from .coordinator import WiserCoordinator
 from .entity import WiserEntity
+from .firmware import WiserFirmwareDeploymentCoordinator
 
 PARALLEL_UPDATES = 0
 _LOGGER = logging.getLogger(__name__)
@@ -241,6 +243,11 @@ async def async_setup_entry(
 
     entities.append(WiserLastRebootEntity(coordinator))
 
+    if coordinator.firmware_deployment is not None:
+        entities.append(
+            WiserFirmwareDeploymentEntity(coordinator, coordinator.firmware_deployment)
+        )
+
     for sensor in coordinator.sensors.values() if coordinator.sensors else []:
         device = coordinator.devices.get(sensor.device)
         if device is None:
@@ -389,6 +396,48 @@ class WiserLastRebootEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity)
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
         super()._handle_coordinator_update()
+
+
+class WiserFirmwareDeploymentEntity(
+    CoordinatorEntity["WiserFirmwareDeploymentCoordinator"], SensorEntity
+):
+    """Whether the µGateway is deploying new firmware, and until when."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "firmware_deployment"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["idle", "deploying"]
+
+    def __init__(
+        self,
+        coordinator: WiserCoordinator,
+        deployment: WiserFirmwareDeploymentCoordinator,
+    ) -> None:
+        """Set up the entity."""
+        super().__init__(deployment)
+        assert coordinator.gateway is not None
+        serial = coordinator.gateway.combined_serial_number
+        self._attr_unique_id = f"{slugify(serial, separator='_')}_firmware_deployment"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+
+    @property
+    def native_value(self) -> str:
+        """Return whether firmware is being deployed."""
+        return "idle" if self.coordinator.data is None else "deploying"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the start, the estimated end and the deployed firmware."""
+        deployment = self.coordinator.data
+        if deployment is None:
+            return None
+        return {
+            "started": deployment.started,
+            "estimated_end": deployment.estimated_end,
+            "estimated_duration_minutes": deployment.estimated_minutes,
+            "firmware": deployment.firmware,
+        }
 
 
 class WiserSensorEntity(WiserEntity):

@@ -15,6 +15,12 @@
       },
       "last_reboot": {
         "default": "mdi:clock-start"
+      },
+      "firmware_deployment": {
+        "default": "mdi:cloud-check-outline",
+        "state": {
+          "deploying": "mdi:cloud-download-outline"
+        }
       }
     },
     "binary_sensor": {

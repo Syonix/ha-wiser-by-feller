@@ -48,6 +48,7 @@ from .const import (
     OPTIONS_ALLOW_MISSING_GATEWAY_DATA,
 )
 from .exceptions import UnexpectedGatewayResult
+from .firmware import WiserFirmwareDeploymentCoordinator
 from .util import (
     format_button_inputs,
     is_self_describing_front,
@@ -66,6 +67,9 @@ def get_unique_id(device: Device, load: Load | None) -> str:
 
 class WiserCoordinator(DataUpdateCoordinator[None]):
     """Class for coordinating all Wiser devices / entities."""
+
+    # Set up after the first refresh if the µGateway reports deployments.
+    firmware_deployment: WiserFirmwareDeploymentCoordinator | None = None
 
     def __init__(
         self,
