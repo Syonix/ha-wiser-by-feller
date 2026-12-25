@@ -12,10 +12,11 @@ from homeassistant.components.number import (
     NumberMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONCENTRATION_PARTS_PER_MILLION, PERCENTAGE, UnitOfTime
+from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .const import UNIT_PARTS_PER_MILLION
 from .coordinator import WiserCoordinator
 from .entity import WiserTouchDisplayEntity
 
@@ -50,7 +51,7 @@ TOUCH_DISPLAY_NUMBERS: tuple[TouchDisplayNumberDescription, ...] = (
         native_min_value=1,
         native_max_value=9999,
         native_step=1,
-        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        native_unit_of_measurement=UNIT_PARTS_PER_MILLION,
         device_class=NumberDeviceClass.CO2,
         mode=NumberMode.BOX,
     ),
@@ -59,7 +60,7 @@ TOUCH_DISPLAY_NUMBERS: tuple[TouchDisplayNumberDescription, ...] = (
         native_min_value=1,
         native_max_value=9999,
         native_step=1,
-        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        native_unit_of_measurement=UNIT_PARTS_PER_MILLION,
         device_class=NumberDeviceClass.CO2,
         mode=NumberMode.BOX,
     ),

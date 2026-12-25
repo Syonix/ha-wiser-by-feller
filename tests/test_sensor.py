@@ -19,12 +19,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import (
-    CONCENTRATION_PARTS_PER_MILLION,
-    PERCENTAGE,
-    UnitOfSpeed,
-    UnitOfTemperature,
-)
+from homeassistant.const import PERCENTAGE, UnitOfRatio, UnitOfSpeed, UnitOfTemperature
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.wiser_by_feller.const import DOMAIN
@@ -306,7 +301,7 @@ def test_co2_sensor_unit():
     coord = _make_coordinator()
     sensor = _make_sensor(Co2)
     entity = WiserCo2SensorEntity(coord, _make_device(), None, sensor)
-    assert entity.native_unit_of_measurement == CONCENTRATION_PARTS_PER_MILLION
+    assert entity.native_unit_of_measurement == UnitOfRatio.PARTS_PER_MILLION
 
 
 def test_co2_sensor_native_value():
