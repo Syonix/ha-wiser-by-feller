@@ -3,12 +3,10 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.wiser_by_feller.const import DOMAIN
 from custom_components.wiser_by_feller.coordinator import WiserCoordinator
-
-pytest_plugins = "pytest_homeassistant_custom_component"
 
 MOCK_HOST = "192.168.1.100"
 MOCK_SN = "20012161"
@@ -37,12 +35,6 @@ MOCK_SYSTEM_HEALTH = {
     "max_tasks": 25,
     "core_temp": 41.5,
 }
-
-
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations):
-    """Make custom integrations discoverable in all tests."""
-    return
 
 
 @pytest.fixture
@@ -132,6 +124,16 @@ def mock_coordinator(mock_config_entry, mock_gateway):
 
     # Sync methods
     coord.ws_init = MagicMock()
+
+    # API calls made directly by platforms
+    coord.api = MagicMock()
+    coord.api.async_get_updates_channel = AsyncMock(return_value="PREVIEW")
+    coord.api.async_get_updates_status = AsyncMock(
+        return_value={"update_in_progress": False, "last_result": {"status": None}}
+    )
+    coord.api.async_get_updater_installed = AsyncMock(return_value=[])
+    coord.api.async_get_updater_deployed = AsyncMock(return_value=[])
+    coord.firmware_deployment = None
 
     # Data stores — start empty; tests populate as needed
     coord.loads = {}

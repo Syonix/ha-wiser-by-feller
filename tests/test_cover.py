@@ -126,6 +126,7 @@ async def test_relay_open_calls_set_level_zero():
     entity = WiserRelayEntity(_make_coordinator(), load, _make_device(), None)
     await entity.async_open_cover()
     load.async_set_level.assert_called_once_with(0)
+    await entity.stop_tracking()
 
 
 async def test_relay_close_calls_set_level_10000():
@@ -134,6 +135,7 @@ async def test_relay_close_calls_set_level_10000():
     entity = WiserRelayEntity(_make_coordinator(), load, _make_device(), None)
     await entity.async_close_cover()
     load.async_set_level.assert_called_once_with(10000)
+    await entity.stop_tracking()
 
 
 # ── WiserCoverEntity ──────────────────────────────────────────────────────────
@@ -183,6 +185,7 @@ async def test_set_cover_position_calls_api_with_converted_value():
     await entity.async_set_cover_position(**{ATTR_POSITION: 50})
     expected_level = cover_position_to_wiser(50)
     load.async_set_level.assert_called_once_with(expected_level)
+    await entity.stop_tracking()
 
 
 # ── WiserTiltableCoverEntity ──────────────────────────────────────────────────

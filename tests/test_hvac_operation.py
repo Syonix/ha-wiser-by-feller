@@ -118,9 +118,7 @@ async def test_operation_entity_state(coordinator, exclude, option):
     entity = WiserHvacOperationEntity(coordinator, coordinator.hvac_groups[GROUP_ID])
 
     assert entity.unique_id == f"{THERMOSTAT_ID}_hvac_group_operation"
-    assert entity.device_info["identifiers"] == {
-        (DOMAIN, f"{THERMOSTAT_ID}_hvac_group")
-    }
+    assert entity.device_info.identifiers == {(DOMAIN, f"{THERMOSTAT_ID}_hvac_group")}
     assert entity.current_option == option
 
 

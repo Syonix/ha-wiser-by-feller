@@ -7,7 +7,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 import voluptuous as vol
 
 from custom_components.wiser_by_feller import (
@@ -91,7 +91,9 @@ async def test_setup_entry_registers_status_light_service(hass, setup_integratio
 
 def _status_light_data(hass, entry, **overrides):
     """Build status_light call data targeting the gateway device."""
-    device = dr.async_get(hass).async_get_device({(DOMAIN, "20012161")})
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, "20012161"), entry.entry_id
+    )
     assert device is not None
     data = {
         "device": device.id,
@@ -176,7 +178,9 @@ async def test_setup_gateway_registers_device(
         await async_setup_gateway(hass, mock_config_entry, mock_coordinator)
 
     registry = dr.async_get(hass)
-    device = registry.async_get_device({(DOMAIN, mock_gateway.combined_serial_number)})
+    device = registry.async_get_device_by_identifier(
+        (DOMAIN, mock_gateway.combined_serial_number), mock_config_entry.entry_id
+    )
     assert device is not None
 
 
@@ -190,7 +194,9 @@ async def test_setup_gateway_missing_uses_fallback(
     await async_setup_gateway(hass, mock_config_entry, mock_coordinator)
 
     registry = dr.async_get(hass)
-    device = registry.async_get_device({(DOMAIN, mock_config_entry.title)})
+    device = registry.async_get_device_by_identifier(
+        (DOMAIN, mock_config_entry.title), mock_config_entry.entry_id
+    )
     assert device is not None
     assert device.name == "Unknown µGateway"
 
