@@ -10,7 +10,7 @@ from aiowiserbyfeller.enum import BlinkPattern
 from aiowiserbyfeller.util import parse_wiser_device_ref_c
 from homeassistant.components.light import ATTR_RGB_COLOR
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import ATTR_ENTITY_ID, MAJOR_VERSION, MINOR_VERSION, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -34,6 +34,10 @@ from .firmware import WiserFirmwareDeploymentCoordinator
 from .validation import vol
 
 _LOGGER = logging.getLogger(__name__)
+
+# DeviceEntry.config_entry_id exists since HA 2026.8; config_entries is deprecated
+# since then, except on composite devices restored from a pre-2026.8 device id.
+_SUPPORTS_DEVICE_CONFIG_ENTRY_ID = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 8)
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -342,6 +346,13 @@ def _resolve_scene_entity(
     return coordinator, scene.job
 
 
+def _device_config_entry_ids(device: dr.BaseDeviceEntry) -> set[str]:
+    """Return the config entries a device belongs to."""
+    if _SUPPORTS_DEVICE_CONFIG_ENTRY_ID and not device.is_composite_device:
+        return {device.config_entry_id}
+    return device.config_entries
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Wiser by Feller integration.
 
@@ -360,7 +371,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 translation_key="device_not_found",
                 translation_placeholders={"device_id": device_id},
             )
-        for entry_id in device.config_entries:
+        for entry_id in _device_config_entry_ids(device):
             entry = hass.config_entries.async_get_entry(entry_id)
             if entry and entry.domain == DOMAIN and entry.runtime_data is not None:
                 coordinator: WiserCoordinator = entry.runtime_data
