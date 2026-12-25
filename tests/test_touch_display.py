@@ -138,7 +138,7 @@ async def test_touch_display_entities(coordinator, api):
     switch = WiserTouchDisplaySwitchEntity(coordinator, device, "touch_lock")
 
     assert number.unique_id == f"{TOUCH_ID}_touch_display_backlight_brightness"
-    assert number.device_info["identifiers"] == {(DOMAIN, TOUCH_ID)}
+    assert number.device_info.identifiers == {(DOMAIN, TOUCH_ID)}
     assert number.native_value == 80
     assert switch.is_on is False
 
