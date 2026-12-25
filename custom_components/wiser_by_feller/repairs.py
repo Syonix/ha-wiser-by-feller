@@ -12,7 +12,12 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
-from .const import DOMAIN, FELLER_MISSING_DATA_ISSUE_URL, MISSING_DATA_ISSUE_URL
+from .const import (
+    DOMAIN,
+    FELLER_MISSING_DATA_ISSUE_URL,
+    MISSING_DATA_ISSUE_URL,
+    entry_issue_id,
+)
 from .validation import vol
 
 if TYPE_CHECKING:
@@ -159,7 +164,7 @@ class MissingDeviceDataRepairFlow(RepairsFlow):
         """Reload the entry and finish if *this* device's data is now valid.
 
         Success is scoped to this device, not the whole entry: on reload the
-        coordinator re-files ``missing_device_data_<id>`` for every device that
+        coordinator re-files ``<entry id>_missing_device_data_<id>`` for every device that
         still has incomplete data. The repair is therefore done once our
         device's issue is gone — even if other broken devices keep the entry
         from fully loading (each has its own repair).
@@ -182,10 +187,10 @@ class MissingDeviceDataRepairFlow(RepairsFlow):
     def _device_issue_resolved(self) -> bool:
         """Return True if this device no longer has a missing-data repair issue."""
         device_id = self._data.get("device_id") or "unknown"
-        registry = ir.async_get(self.hass)
-        return (
-            registry.async_get_issue(DOMAIN, f"missing_device_data_{device_id}") is None
+        issue_id = entry_issue_id(
+            self._data.get("entry_id"), f"missing_device_data_{device_id}"
         )
+        return ir.async_get(self.hass).async_get_issue(DOMAIN, issue_id) is None
 
     def _error_form(self, step_id: str, error: str) -> RepairsFlowResult:
         """Re-show the given step with an error message."""

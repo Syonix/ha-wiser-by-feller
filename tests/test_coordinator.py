@@ -21,11 +21,13 @@ from homeassistant.exceptions import (
     ConfigEntryError,
     ServiceValidationError,
 )
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
     UpdateFailedUnreachable,
 )
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.wiser_by_feller.const import (
     DOMAIN,
@@ -252,6 +254,60 @@ def test_sync_unknown_type_issues_passes_domain(coordinator):
         coordinator._sync_unknown_type_issues([unknown_load], "load")
         call_args = mock_create.call_args
         assert call_args.args[1] == DOMAIN  # second positional arg is domain
+
+
+def test_sync_unknown_type_issues_links_config_entry(
+    coordinator, hass, mock_config_entry
+):
+    """The issue belongs to the config entry, so it goes away with it."""
+    mock_config_entry.add_to_hass(hass)
+    coordinator.config_entry = mock_config_entry
+
+    coordinator._sync_unknown_type_issues([_make_bare_load(load_id=5)], "load")
+
+    issue = ir.async_get(hass).async_get_issue(
+        DOMAIN, f"{mock_config_entry.entry_id}_unknown_load_type_5"
+    )
+    assert issue is not None
+    assert issue.config_entry_id == mock_config_entry.entry_id
+
+
+def test_issue_ids_are_unique_per_gateway(hass, mock_api):
+    """Two µGateways with the same load id get separate issues."""
+    entries = []
+    for host in ("10.0.0.1", "10.0.0.2"):
+        entry = MockConfigEntry(domain=DOMAIN, data={"host": host, "token": "t"})
+        entry.add_to_hass(hass)
+        coord = WiserCoordinator(hass, mock_api, host, "t", {})
+        coord.config_entry = entry
+        coord._sync_unknown_type_issues([_make_bare_load(load_id=5)], "load")
+        entries.append(entry)
+
+    issues = ir.async_get(hass).issues
+    for entry in entries:
+        issue = issues[(DOMAIN, f"{entry.entry_id}_unknown_load_type_5")]
+        assert issue.config_entry_id == entry.entry_id
+
+
+def test_device_fault_cleanup_keeps_other_gateways(
+    coordinator, hass, mock_config_entry
+):
+    """Clearing faults of one µGateway leaves the other's fault issues alone."""
+    mock_config_entry.add_to_hass(hass)
+    coordinator.config_entry = mock_config_entry
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "OTHER_device_fault_1_0_2",
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="device_fault_2",
+    )
+    coordinator._device_faults = {}
+
+    coordinator._sync_device_fault_issues()
+
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "OTHER_device_fault_1_0_2")
 
 
 # ── async_is_onoff_impulse_load ───────────────────────────────────────────────

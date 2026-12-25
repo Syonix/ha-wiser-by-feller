@@ -47,6 +47,7 @@ from .const import (
     MIN_FIRMWARE_MANAGED_BUTTONS,
     MIN_FIRMWARE_REFRESH_PROPERTIES,
     OPTIONS_ALLOW_MISSING_GATEWAY_DATA,
+    entry_issue_id,
 )
 from .exceptions import UnexpectedGatewayResult
 from .firmware import WiserFirmwareDeploymentCoordinator
@@ -65,6 +66,10 @@ if (MAJOR_VERSION, MINOR_VERSION) >= (2026, 12):
     from homeassistant.helpers.update_coordinator import UpdateFailedUnreachable
 else:
     UpdateFailedUnreachable = UpdateFailed  # type: ignore[misc,assignment]
+
+# Repair issues can be linked to a config entry since HA 2026.11. Linked issues
+# are hidden while the entry is disabled and removed with the entry.
+_SUPPORTS_ISSUE_CONFIG_ENTRY = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 11)
 
 
 def get_unique_id(device: Device, load: Load | None) -> str:
@@ -739,6 +744,18 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         except UnexpectedGatewayResult as err:
             raise ConfigEntryError from err
 
+    def _issue_id(self, name: str) -> str:
+        """Return the repair issue id of this µGateway for the given name."""
+        return entry_issue_id(
+            self.config_entry.entry_id if self.config_entry else None, name
+        )
+
+    def _issue_config_entry(self) -> dict[str, Any]:
+        """Return the arguments that link a repair issue to the config entry."""
+        if not _SUPPORTS_ISSUE_CONFIG_ENTRY or self.config_entry is None:
+            return {}
+        return {"config_entry_id": self.config_entry.entry_id}
+
     async def ws_close(self) -> None:
         """Close the WebSocket connection if it exists."""
         await self._ws.async_close()
@@ -864,7 +881,9 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                 continue  # issue already created; process remaining devices
 
             ir.async_delete_issue(
-                self.hass, DOMAIN, f"missing_device_data_{device.id or 'unknown'}"
+                self.hass,
+                DOMAIN,
+                self._issue_id(f"missing_device_data_{device.id or 'unknown'}"),
             )
 
             result[device.id] = device
@@ -916,7 +935,8 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
-                f"missing_device_data_{device_id}",
+                self._issue_id(f"missing_device_data_{device_id}"),
+                **self._issue_config_entry(),
                 is_fixable=True,
                 severity=ir.IssueSeverity.ERROR,
                 translation_key="missing_device_data",
@@ -1122,12 +1142,13 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         active: set[str] = set()
         for device_id, faults in self._device_faults.items():
             for output, code in faults:
-                issue_id = f"device_fault_{device_id}_{output}_{code}"
+                issue_id = self._issue_id(f"device_fault_{device_id}_{output}_{code}")
                 active.add(issue_id)
                 ir.async_create_issue(
                     self.hass,
                     DOMAIN,
                     issue_id,
+                    **self._issue_config_entry(),
                     is_fixable=False,
                     severity=ir.IssueSeverity.WARNING,
                     translation_key=f"device_fault_{code}",
@@ -1136,11 +1157,12 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                     },
                 )
 
+        prefix = self._issue_id("device_fault_")
         registry = ir.async_get(self.hass)
         for (domain, issue_id), _ in list(registry.issues.items()):
             if (
                 domain == DOMAIN
-                and issue_id.startswith("device_fault_")
+                and issue_id.startswith(prefix)
                 and issue_id not in active
             ):
                 ir.async_delete_issue(self.hass, DOMAIN, issue_id)
@@ -1195,7 +1217,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
     ) -> None:
         """Create or delete HA issues for items with unknown types."""
         for item in items:
-            issue_id = f"unknown_{kind}_type_{item.id}"
+            issue_id = self._issue_id(f"unknown_{kind}_type_{item.id}")
             if type(item) is Load:
                 extra_str = ""
                 if extra_log_attrs:
@@ -1218,6 +1240,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                     self.hass,
                     DOMAIN,
                     issue_id,
+                    **self._issue_config_entry(),
                     is_fixable=False,
                     severity=ir.IssueSeverity.WARNING,
                     translation_key=f"unknown_{kind}_type",

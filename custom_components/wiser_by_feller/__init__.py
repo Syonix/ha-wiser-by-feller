@@ -10,9 +10,13 @@ from aiowiserbyfeller.enum import BlinkPattern
 from aiowiserbyfeller.util import parse_wiser_device_ref_c
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, MAJOR_VERSION, MINOR_VERSION, Platform
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.typing import ConfigType
@@ -23,6 +27,7 @@ from .const import (
     IMPORT_USER_UNKNOWN,
     LED_CONTROL_DOCS_URL,
     LED_OFF_COLOR,
+    LEGACY_ISSUE_PREFIXES,
     MANUFACTURER,
     MIN_FIRMWARE_BUTTON_LED_OVERRIDE,
     MIN_FIRMWARE_MANAGED_BUTTONS,
@@ -346,6 +351,18 @@ def _resolve_scene_entity(
     return coordinator, scene.job
 
 
+@callback
+def async_remove_legacy_issues(hass: HomeAssistant) -> None:
+    """Remove repair issues filed before their ids included the config entry.
+
+    The coordinators file them again under the new ids if they still apply.
+    """
+    registry = ir.async_get(hass)
+    for domain, issue_id in list(registry.issues):
+        if domain == DOMAIN and issue_id.startswith(LEGACY_ISSUE_PREFIXES):
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
 def _device_config_entry_ids(device: dr.BaseDeviceEntry) -> set[str]:
     """Return the config entries a device belongs to."""
     if _SUPPORTS_DEVICE_CONFIG_ENTRY_ID and not device.is_composite_device:
@@ -649,6 +666,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_get_clientsession(hass)
     auth = Auth(session, entry.data["host"], token=entry.data["token"])
     api = WiserByFellerAPI(auth)
+
+    async_remove_legacy_issues(hass)
 
     wiser_coordinator = WiserCoordinator(
         hass, api, entry.data["host"], entry.data["token"], entry.options
