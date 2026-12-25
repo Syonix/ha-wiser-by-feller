@@ -339,21 +339,22 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
             )
 
         _LOGGER.debug("Installing firmware for %s", fw_ids)
-        try:
-            response = await self.coordinator.api.async_install_firmware(fw_ids)
-        except REQUEST_ERRORS as err:
-            _LOGGER.debug("Firmware installation request failed: %r", err)
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="firmware_install_failed",
-                translation_placeholders={"error": str(err)},
-            ) from err
-
-        _LOGGER.debug("Firmware installation started: %s", response)
+        # The µGateway takes several seconds to answer the install request.
         self._attr_in_progress = True
         self.async_write_ha_state()
 
         try:
+            try:
+                response = await self.coordinator.api.async_install_firmware(fw_ids)
+            except REQUEST_ERRORS as err:
+                _LOGGER.debug("Firmware installation request failed: %r", err)
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="firmware_install_failed",
+                    translation_placeholders={"error": str(err)},
+                ) from err
+
+            _LOGGER.debug("Firmware installation started: %s", response)
             await self._async_wait_for_installation()
         finally:
             self._attr_in_progress = False
