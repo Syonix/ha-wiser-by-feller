@@ -1163,3 +1163,17 @@ def test_resolve_button_fields_includes_channel_description(coordinator):
 
     assert result["channel_type"] == "scene"
     assert result["channel_position"] == "top_right"
+
+
+async def test_set_status_light_rejects_child_device(coordinator, mock_api):
+    """A child device has no serial number and is not a Wiser device."""
+    _prepare_status_light(coordinator, mock_api)
+    child = MagicMock(spec=["id", "parent_device_id"])
+
+    with patch("custom_components.wiser_by_feller.coordinator.dr.async_get") as mock_dr:
+        mock_dr.return_value.async_get.return_value = child
+        with pytest.raises(ServiceValidationError) as exc:
+            await coordinator.async_set_status_light(_status_light_call())
+
+    assert exc.value.translation_key == "device_not_found"
+    mock_api.async_set_device_input_config.assert_not_awaited()

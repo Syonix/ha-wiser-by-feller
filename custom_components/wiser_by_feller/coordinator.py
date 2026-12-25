@@ -278,7 +278,8 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                 translation_key="device_not_found",
                 translation_placeholders={"device_id": device_id},
             )
-        sn = device.serial_number
+        # Child devices (HA 2026.9+) have no serial number and are not ours.
+        sn = getattr(device, "serial_number", None)
 
         if sn not in self._device_ids_by_serial:
             raise ServiceValidationError(
