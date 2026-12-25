@@ -5,12 +5,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from aiowiserbyfeller import UnsuccessfulRequest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.wiser_by_feller import (
     _device_config_entry_ids,
+    async_remove_legacy_issues,
     async_remove_stale_devices,
     async_setup_gateway,
 )
@@ -967,3 +972,27 @@ def test_device_config_entry_ids_of_composite_device():
     )
 
     assert _device_config_entry_ids(device) == {"a", "b"}
+
+
+async def test_remove_legacy_issues(hass):
+    """Issues with the old, unprefixed ids are removed; new ones stay."""
+    for issue_id in (
+        "missing_device_data_d1",
+        "device_fault_1_0_2",
+        "unknown_load_type_5",
+        "ENTRY_unknown_load_type_5",
+    ):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="x",
+        )
+
+    async_remove_legacy_issues(hass)
+
+    assert [i for d, i in ir.async_get(hass).issues if d == DOMAIN] == [
+        "ENTRY_unknown_load_type_5"
+    ]

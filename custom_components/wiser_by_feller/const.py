@@ -12,6 +12,8 @@ else:
     pass
 
 DOMAIN = "wiser_by_feller"
+# Repair issue ids from before they were prefixed with the config entry id.
+LEGACY_ISSUE_PREFIXES = ("missing_device_data_", "device_fault_", "unknown_")
 DEFAULT_API_USER = "homeassistant"
 DEFAULT_IMPORT_USER = "admin"
 MANUFACTURER = "Feller by Schneider Electric"
@@ -72,3 +74,11 @@ MISSING_DATA_ISSUE_URL = "https://github.com/Syonix/ha-wiser-by-feller/issues/48
 LED_CONTROL_DOCS_URL = (
     "https://github.com/Syonix/ha-wiser-by-feller/blob/main/docs/led-control.md"
 )
+
+
+def entry_issue_id(entry_id: str | None, name: str) -> str:
+    """Return a repair issue id that is unique across µGateways.
+
+    Device, load and sensor ids are only unique per µGateway.
+    """
+    return name if entry_id is None else f"{entry_id}_{name}"

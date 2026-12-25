@@ -223,7 +223,7 @@ async def test_submit_succeeds_when_another_device_keeps_entry_unloaded(hass):
     ir.async_create_issue(
         hass,
         DOMAIN,
-        "missing_device_data_other",
+        f"{entry.entry_id}_missing_device_data_other",
         is_fixable=True,
         severity=ir.IssueSeverity.ERROR,
         translation_key="missing_device_data",
@@ -261,7 +261,7 @@ async def test_submit_fails_when_this_device_issue_persists(hass):
     ir.async_create_issue(
         hass,
         DOMAIN,
-        "missing_device_data_d1",
+        f"{entry.entry_id}_missing_device_data_d1",
         is_fixable=True,
         severity=ir.IssueSeverity.ERROR,
         translation_key="missing_device_data",
@@ -329,7 +329,7 @@ async def test_legacy_reload_still_failing_shows_alternatives(hass):
     ir.async_create_issue(
         hass,
         DOMAIN,
-        "missing_device_data_00254a0",
+        f"{entry.entry_id}_missing_device_data_00254a0",
         is_fixable=True,
         severity=ir.IssueSeverity.ERROR,
         translation_key="missing_device_data",
