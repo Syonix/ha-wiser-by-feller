@@ -1,8 +1,7 @@
 """Platform for firmware update integration.
 
-The µGateway checks Feller's IoT Hub for new firmware on its own and deploys
-downloaded images automatically, but not right after it restarted. The entity
-then triggers the check itself. Deployed images that are not yet installed
+The µGateway checks Feller's IoT Hub for new firmware and deploys downloaded
+images automatically, see firmware.py. Deployed images that are not yet installed
 are reported with "new": true by /api/updater/deployed. Installing them
 updates the µGateway and all devices on the K+ bus that share a firmware ID.
 """
@@ -26,7 +25,7 @@ from homeassistant.components.update import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -143,6 +142,7 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
         self._gateway_bus_fw_id = gateway.a.get("fw_id")
         self._gateway_fw_ids = {self._gateway_fw_id, self._gateway_bus_fw_id}
         self._pending: list[dict[str, Any]] = []
+        self._deploying = False
         self._release_notes: str | None = None
         self._changelog: dict[tuple[str, str], str | None] = {}
         self._attr_release_url = CHANGELOG_URL
@@ -150,14 +150,27 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
     async def async_added_to_hass(self) -> None:
         """Read the firmware state once the entity is added."""
         await super().async_added_to_hass()
+        deployment = self.coordinator.firmware_deployment
+        if deployment is not None:
+            self._deploying = deployment.data is not None
+            self.async_on_remove(
+                deployment.async_add_listener(self._handle_deployment_update)
+            )
         self.async_schedule_update_ha_state(force_refresh=True)
+
+    @callback
+    def _handle_deployment_update(self) -> None:
+        """Read the firmware again once a deployment has finished."""
+        deployment = self.coordinator.firmware_deployment
+        deploying = deployment is not None and deployment.data is not None
+        if self._deploying and not deploying:
+            self.async_schedule_update_ha_state(force_refresh=True)
+        self._deploying = deploying
 
     async def async_update(self) -> None:
         """Fetch installed and deployed firmware from the µGateway."""
         if self._attr_in_progress:
             return
-
-        await self._async_trigger_updates_check()
 
         try:
             installed = await self.coordinator.api.async_get_updater_installed()
@@ -172,6 +185,11 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
         self._attr_available = True
         installed_by_id = {fw["FWID"]: fw["version"] for fw in installed}
         self._pending = [fw for fw in deployed if fw.get("new")]
+        deployment = self.coordinator.firmware_deployment
+        if deployment is not None and deployment.data is not None:
+            # The µGateway deploys one firmware ID after the other. Offer the
+            # update once all of it is deployed, so it is installed in one go.
+            self._pending = []
 
         gateway_installed = installed_by_id.get(self._gateway_fw_id)
         if gateway_installed is None and self.coordinator.gateway_info is not None:
@@ -311,21 +329,6 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
         if not names:
             return fw_id, 0
         return max(set(names), key=names.count), len(names)
-
-    async def _async_trigger_updates_check(self) -> None:
-        """Check the IoT Hub for new firmware if the µGateway has not since its restart.
-
-        Downloading and deploying takes a few minutes, so new firmware shows up
-        on one of the next updates.
-        """
-        try:
-            status = await self.coordinator.api.async_get_updates_status()
-            if status["last_result"] is None and not status["update_in_progress"]:
-                _LOGGER.debug("Triggering firmware update check on the µGateway")
-                await self.coordinator.api.async_trigger_updates_check()
-        except REQUEST_ERRORS as err:
-            # Gen A µGateways do not offer the IoT Hub update endpoints.
-            _LOGGER.debug("Unable to trigger firmware update check: %r", err)
 
     async def async_install(
         self, version: str | None, backup: bool, **kwargs: Any

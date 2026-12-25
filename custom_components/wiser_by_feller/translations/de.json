@@ -116,6 +116,27 @@
       "ntc_temperature": {
         "name": "NTC-Temperatur"
       },
+      "firmware_deployment": {
+        "name": "Firmware-Bereitstellung",
+        "state": {
+          "idle": "Inaktiv",
+          "deploying": "Wird bereitgestellt"
+        },
+        "state_attributes": {
+          "started": {
+            "name": "Gestartet"
+          },
+          "estimated_end": {
+            "name": "Voraussichtliches Ende"
+          },
+          "estimated_duration_minutes": {
+            "name": "Voraussichtliche Dauer (Minuten)"
+          },
+          "firmware": {
+            "name": "Firmware"
+          }
+        }
+      },
       "last_reboot": {
         "name": "Letzter Neustart"
       },

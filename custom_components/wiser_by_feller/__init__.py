@@ -31,6 +31,7 @@ from .const import (
     MIN_FIRMWARE_STATUS_LIGHT_COLOR_OFF,
 )
 from .coordinator import WiserCoordinator
+from .firmware import WiserFirmwareDeploymentCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -647,10 +648,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await wiser_coordinator.async_config_entry_first_refresh()
     await async_setup_gateway(hass, entry, wiser_coordinator)
+    await async_setup_firmware_deployment(hass, entry, wiser_coordinator)
     await async_remove_stale_devices(hass, entry, wiser_coordinator)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     return True
+
+
+async def async_setup_firmware_deployment(
+    hass: HomeAssistant, entry: ConfigEntry, coordinator: WiserCoordinator
+) -> None:
+    """Track firmware deployments, if the µGateway reports them."""
+    if coordinator.gateway is None:
+        return
+
+    deployment = WiserFirmwareDeploymentCoordinator(
+        hass, entry, coordinator.api, coordinator.gateway.c.get("fw_id")
+    )
+    await deployment.async_refresh()
+    if deployment.last_update_success:
+        coordinator.firmware_deployment = deployment
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
