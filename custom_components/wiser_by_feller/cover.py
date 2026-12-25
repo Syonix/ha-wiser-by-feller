@@ -9,13 +9,12 @@ import logging
 from aiowiserbyfeller import Device, Load, Motor
 from aiowiserbyfeller.const import KIND_AWNING, KIND_VENETIAN_BLINDS
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -30,6 +29,19 @@ from .util import (
 
 PARALLEL_UPDATES = 0
 _LOGGER = logging.getLogger(__name__)
+
+# CoverServiceArgument exists since HA 2026.11; the ATTR_* constants are
+# deprecated since 2026.12.
+if (MAJOR_VERSION, MINOR_VERSION) >= (2026, 11):
+    from homeassistant.components.cover import CoverServiceArgument
+
+    _POSITION: str = CoverServiceArgument.POSITION
+    _TILT_POSITION: str = CoverServiceArgument.TILT_POSITION
+else:
+    from homeassistant.components.cover import (
+        ATTR_POSITION as _POSITION,
+        ATTR_TILT_POSITION as _TILT_POSITION,
+    )
 
 
 async def async_setup_entry(
@@ -208,7 +220,7 @@ class WiserCoverEntity(WiserRelayEntity, CoverEntity):
 
     async def async_set_cover_position(self, **kwargs):
         """Move the cover to a specific position."""
-        level = cover_position_to_wiser(kwargs.get(ATTR_POSITION))
+        level = cover_position_to_wiser(kwargs.get(_POSITION))
         await self._load.async_set_level(level)
         self.start_tracking()
 
@@ -273,7 +285,7 @@ class WiserTiltableCoverEntity(WiserCoverEntity, CoverEntity):
 
     async def async_set_cover_tilt_position(self, **kwargs):
         """Move the cover tilt to a specific position."""
-        tilt = cover_tilt_to_wiser(kwargs.get(ATTR_TILT_POSITION))
+        tilt = cover_tilt_to_wiser(kwargs.get(_TILT_POSITION))
         await self._load.async_set_tilt(tilt)
 
     async def async_stop_cover_tilt(self, **kwargs):

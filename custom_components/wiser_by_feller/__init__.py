@@ -8,7 +8,6 @@ from typing import Any, NoReturn
 from aiowiserbyfeller import Auth, UnsuccessfulRequest, WiserByFellerAPI
 from aiowiserbyfeller.enum import BlinkPattern
 from aiowiserbyfeller.util import parse_wiser_device_ref_c
-from homeassistant.components.light import ATTR_RGB_COLOR
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, MAJOR_VERSION, MINOR_VERSION, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
@@ -66,6 +65,7 @@ SERVICE_ASSIGN_SCENE_FLAG = "assign_scene_flag"
 SERVICE_UNASSIGN_SCENE_FLAG = "unassign_scene_flag"
 
 ATTR_BUTTON_ID = "button_id"
+ATTR_RGB_COLOR = "rgb_color"
 ATTR_LED_INDEX = "led_index"
 ATTR_EFFECT = "effect"
 ATTR_CONFIG_ENTRY_ID = "config_entry_id"
