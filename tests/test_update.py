@@ -74,6 +74,10 @@ def _make_coordinator(installed=INSTALLED, deployed=DEPLOYED) -> MagicMock:
     coord.api.async_get_updater_deployed = AsyncMock(return_value=deployed)
     coord.api.async_install_firmware = AsyncMock()
     coord.api.async_get_updater_installing = AsyncMock(return_value=[])
+    coord.api.async_get_updates_status = AsyncMock(
+        return_value={"last_result": {"status": "success"}, "update_in_progress": False}
+    )
+    coord.api.async_trigger_updates_check = AsyncMock()
     return coord
 
 
@@ -289,3 +293,47 @@ async def test_added_entity_reads_firmware_in_background():
         await entity.async_added_to_hass()
 
     entity.async_schedule_update_ha_state.assert_called_once_with(force_refresh=True)
+
+
+async def test_update_triggers_check_after_restart():
+    """Without a check since the µGateway restarted, the entity triggers one."""
+    coord = _make_coordinator()
+    coord.api.async_get_updates_status.return_value = {
+        "last_result": None,
+        "update_in_progress": False,
+    }
+    entity = WiserFirmwareUpdateEntity(coord)
+
+    await entity.async_update()
+
+    coord.api.async_trigger_updates_check.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        {"last_result": {"status": "success"}, "update_in_progress": False},
+        {"last_result": None, "update_in_progress": True},
+    ],
+)
+async def test_update_does_not_trigger_check(status):
+    """A finished or running check is not triggered again."""
+    coord = _make_coordinator()
+    coord.api.async_get_updates_status.return_value = status
+    entity = WiserFirmwareUpdateEntity(coord)
+
+    await entity.async_update()
+
+    coord.api.async_trigger_updates_check.assert_not_awaited()
+
+
+async def test_update_without_updates_status():
+    """Gen A µGateways without the update status endpoint still report firmware."""
+    coord = _make_coordinator()
+    coord.api.async_get_updates_status.side_effect = UnsuccessfulRequest("404")
+    entity = WiserFirmwareUpdateEntity(coord)
+
+    await entity.async_update()
+
+    assert entity.available is True
+    assert entity.latest_version == "6.0.51-0"

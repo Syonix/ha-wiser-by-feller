@@ -1,7 +1,8 @@
 """Platform for firmware update integration.
 
 The µGateway checks Feller's IoT Hub for new firmware on its own and deploys
-downloaded images automatically. Deployed images that are not yet installed
+downloaded images automatically, but not right after it restarted. The entity
+then triggers the check itself. Deployed images that are not yet installed
 are reported with "new": true by /api/updater/deployed. Installing them
 updates the µGateway and all devices on the K+ bus that share a firmware ID.
 """
@@ -156,6 +157,8 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
         if self._attr_in_progress:
             return
 
+        await self._async_trigger_updates_check()
+
         try:
             installed = await self.coordinator.api.async_get_updater_installed()
             deployed = await self.coordinator.api.async_get_updater_deployed()
@@ -308,6 +311,21 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
         if not names:
             return fw_id, 0
         return max(set(names), key=names.count), len(names)
+
+    async def _async_trigger_updates_check(self) -> None:
+        """Check the IoT Hub for new firmware if the µGateway has not since its restart.
+
+        Downloading and deploying takes a few minutes, so new firmware shows up
+        on one of the next updates.
+        """
+        try:
+            status = await self.coordinator.api.async_get_updates_status()
+            if status["last_result"] is None and not status["update_in_progress"]:
+                _LOGGER.debug("Triggering firmware update check on the µGateway")
+                await self.coordinator.api.async_trigger_updates_check()
+        except REQUEST_ERRORS as err:
+            # Gen A µGateways do not offer the IoT Hub update endpoints.
+            _LOGGER.debug("Unable to trigger firmware update check: %r", err)
 
     async def async_install(
         self, version: str | None, backup: bool, **kwargs: Any
