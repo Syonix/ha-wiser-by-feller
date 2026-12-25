@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiowiserbyfeller.errors import UnexpectedGatewayResponse
-from homeassistant import data_entry_flow
 from homeassistant.components.repairs import RepairsFlow
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -15,6 +14,10 @@ from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN, FELLER_MISSING_DATA_ISSUE_URL, MISSING_DATA_ISSUE_URL
 from .validation import vol
+
+if TYPE_CHECKING:
+    # Missing in older HA versions; annotations are not evaluated at runtime.
+    from homeassistant.components.repairs import RepairsFlowResult
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,7 +52,7 @@ class MissingDeviceDataRepairFlow(RepairsFlow):
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Explain the problem, branching on whether an automatic fix exists."""
         if not self._can_auto_fix:
             return await self.async_step_reload(user_input)
@@ -65,7 +68,7 @@ class MissingDeviceDataRepairFlow(RepairsFlow):
 
     async def async_step_confirm(
         self, user_input: dict[str, Any] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Let the user decide to run the automatic fix, then perform it."""
         if user_input is None:
             return self.async_show_form(
@@ -104,7 +107,7 @@ class MissingDeviceDataRepairFlow(RepairsFlow):
 
     async def async_step_reload(
         self, user_input: dict[str, Any] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Explain the legacy situation and offer to reload the integration.
 
         On firmware older than 6.0.40 there is no refresh endpoint, so the best
@@ -140,7 +143,7 @@ class MissingDeviceDataRepairFlow(RepairsFlow):
             return True
         return False
 
-    def _get_entry(self) -> ConfigEntry | data_entry_flow.FlowResult:
+    def _get_entry(self) -> ConfigEntry | RepairsFlowResult:
         """Return the config entry, or an abort FlowResult if unavailable."""
         entry_id = self._data.get("entry_id")
         if not entry_id:
@@ -152,9 +155,7 @@ class MissingDeviceDataRepairFlow(RepairsFlow):
 
         return entry
 
-    async def _reload_and_finish(
-        self, step_id: str, error: str
-    ) -> data_entry_flow.FlowResult:
+    async def _reload_and_finish(self, step_id: str, error: str) -> RepairsFlowResult:
         """Reload the entry and finish if *this* device's data is now valid.
 
         Success is scoped to this device, not the whole entry: on reload the
@@ -186,7 +187,7 @@ class MissingDeviceDataRepairFlow(RepairsFlow):
             registry.async_get_issue(DOMAIN, f"missing_device_data_{device_id}") is None
         )
 
-    def _error_form(self, step_id: str, error: str) -> data_entry_flow.FlowResult:
+    def _error_form(self, step_id: str, error: str) -> RepairsFlowResult:
         """Re-show the given step with an error message."""
         return self.async_show_form(
             step_id=step_id,
