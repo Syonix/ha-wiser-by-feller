@@ -170,6 +170,28 @@ async def test_install_installs_pending_fw_ids():
     entity.hass.config_entries.async_schedule_reload.assert_called_once_with("entry")
 
 
+async def test_install_shows_progress_during_request():
+    """The install shows as in progress while the µGateway answers the request."""
+    coord = _make_coordinator()
+    entity = WiserFirmwareUpdateEntity(coord)
+    entity.hass = MagicMock()
+    entity.async_write_ha_state = MagicMock()
+    await entity.async_update()
+
+    in_progress_during_request = None
+
+    async def install(fw_ids):
+        nonlocal in_progress_during_request
+        in_progress_during_request = entity.in_progress
+
+    coord.api.async_install_firmware.side_effect = install
+    with patch("custom_components.wiser_by_feller.update.asyncio.sleep", AsyncMock()):
+        await entity.async_install(None, False)
+
+    assert in_progress_during_request is True
+    assert entity.in_progress is False
+
+
 async def test_install_without_pending_raises():
     """Installing with nothing deployed raises an error."""
     entity = WiserFirmwareUpdateEntity(_make_coordinator(deployed=[]))
@@ -184,6 +206,7 @@ async def test_install_refused_raises():
     coord = _make_coordinator()
     coord.api.async_install_firmware.side_effect = UnsuccessfulRequest("denied")
     entity = WiserFirmwareUpdateEntity(coord)
+    entity.async_write_ha_state = MagicMock()
     await entity.async_update()
 
     with pytest.raises(HomeAssistantError):
