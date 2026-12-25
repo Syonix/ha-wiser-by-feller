@@ -5,10 +5,9 @@ from unittest.mock import AsyncMock, MagicMock
 from aiowiserbyfeller import Motor
 from aiowiserbyfeller.const import KIND_AWNING, KIND_VENETIAN_BLINDS
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 
 from custom_components.wiser_by_feller.coordinator import WiserCoordinator
@@ -182,7 +181,7 @@ async def test_set_cover_position_calls_api_with_converted_value():
     """async_set_cover_position converts HA position to Wiser level and calls the API."""
     load = _make_motor(state={"level": 5000, "moving": "stop"})
     entity = WiserCoverEntity(_make_coordinator(), load, _make_device(), None)
-    await entity.async_set_cover_position(**{ATTR_POSITION: 50})
+    await entity.async_set_cover_position(**{CoverServiceArgument.POSITION: 50})
     expected_level = cover_position_to_wiser(50)
     load.async_set_level.assert_called_once_with(expected_level)
     await entity.stop_tracking()
@@ -226,7 +225,9 @@ async def test_set_tilt_position_calls_api():
         kind=KIND_VENETIAN_BLINDS, state={"level": 0, "tilt": 0, "moving": "stop"}
     )
     entity = WiserTiltableCoverEntity(_make_coordinator(), load, _make_device(), None)
-    await entity.async_set_cover_tilt_position(**{ATTR_TILT_POSITION: 50})
+    await entity.async_set_cover_tilt_position(
+        **{CoverServiceArgument.TILT_POSITION: 50}
+    )
     load.async_set_tilt.assert_called_once_with(cover_tilt_to_wiser(50))
 
 
