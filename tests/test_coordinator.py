@@ -21,7 +21,10 @@ from homeassistant.exceptions import (
     ConfigEntryError,
     ServiceValidationError,
 )
-from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 import pytest
 
 from custom_components.wiser_by_feller.const import (
@@ -153,9 +156,9 @@ def test_gateway_supports_sensors_gen_a(coordinator):
 
 
 async def test_timeout_raises_update_failed(coordinator, mock_api):
-    """asyncio.TimeoutError from the API is converted to UpdateFailed."""
+    """A timeout means the µGateway is unreachable."""
     mock_api.async_get_info_debug.side_effect = asyncio.TimeoutError
-    with pytest.raises(UpdateFailed, match="Timeout"):
+    with pytest.raises(UpdateFailedUnreachable, match="Timeout"):
         await coordinator._async_update_data()
 
 

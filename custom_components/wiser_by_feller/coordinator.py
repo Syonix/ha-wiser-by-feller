@@ -27,6 +27,7 @@ from aiowiserbyfeller.const import LOAD_SUBTYPE_ONOFF_DTO, LOAD_TYPE_ONOFF
 from aiowiserbyfeller.enum import BlinkPattern
 import aiowiserbyfeller.errors
 from aiowiserbyfeller.util import parse_wiser_device_ref_c
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
@@ -58,6 +59,12 @@ from .util import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# UpdateFailedUnreachable exists since HA 2026.12 and logs at info level.
+if (MAJOR_VERSION, MINOR_VERSION) >= (2026, 12):
+    from homeassistant.helpers.update_coordinator import UpdateFailedUnreachable
+else:
+    UpdateFailedUnreachable = UpdateFailed  # type: ignore[misc,assignment]
 
 
 def get_unique_id(device: Device, load: Load | None) -> str:
@@ -720,7 +727,9 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                 self._ws_was_idle = False
 
         except asyncio.TimeoutError as err:
-            raise UpdateFailed("Timeout while fetching data from µGateway") from err
+            raise UpdateFailedUnreachable(
+                "Timeout while fetching data from µGateway"
+            ) from err
         except (AuthorizationFailed, UnauthorizedUser) as err:
             # Raising ConfigEntryAuthFailed will cancel future updates
             # and start a config flow with SOURCE_REAUTH (async_step_reauth)
