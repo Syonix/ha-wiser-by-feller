@@ -214,9 +214,10 @@ class WiserHvacGroupEntity(WiserHvacGroupDeviceEntity, WiserEntity, ClimateEntit
         return UNIT_TEMPERATURE_CELSIUS
 
     if not _SUPPORTS_NATIVE_TEMPERATURE:
-        current_temperature = native_current_temperature
-        target_temperature = native_target_temperature
-        temperature_unit = native_temperature_unit
+        # Only runs before HA 2026.11; these properties are Final since then.
+        current_temperature = native_current_temperature  # type: ignore[misc]
+        target_temperature = native_target_temperature  # type: ignore[misc]
+        temperature_unit = native_temperature_unit  # type: ignore[misc]
 
     async def async_set_hvac_mode(self, hvac_mode):
         """Set new target hvac mode."""
