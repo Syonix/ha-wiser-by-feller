@@ -2,7 +2,7 @@
 
 from unittest.mock import AsyncMock, patch
 
-from aiohttp import ClientResponseError
+from aiohttp import ClientResponseError, InvalidUrlClientError
 from aiohttp.client_exceptions import ConnectionTimeoutError
 from aiowiserbyfeller import UnsuccessfulRequest
 from homeassistant import config_entries
@@ -185,6 +185,25 @@ async def test_form_no_site_info(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "no_site_info"}
+
+
+async def test_form_invalid_host(hass: HomeAssistant) -> None:
+    """A malformed host shows the invalid_host error."""
+    with patch(
+        "custom_components.wiser_by_feller.config_flow.WiserByFellerAPI",
+        side_effect=InvalidUrlClientError(
+            "10.42.31", "is not a canonical IPv4 address"
+        ),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=USER_INPUT
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_host"}
 
 
 async def test_form_connection_timeout(hass: HomeAssistant) -> None:
