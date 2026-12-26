@@ -10,14 +10,13 @@ Use your Wiser by Feller smart light switches, cover controls and scene buttons 
 > This integration implements [Wiser by Feller](https://wiser.feller.ch) and not [Wiser by Schneider Electric](https://www.se.com/de/de/product-range/65635-wiser/), which is a competing Smart Home platform (and is not compatible). It es even more confusing, as Feller (the company) is a local subsidiary of Schneider Electric, catering only to the Swiss market.
 
 ## 📦 Installation
-### Using Home Assistant Community Store (HACS)
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Syonix&repository=ha-wiser-by-feller)
+### Using Home Assistant  
+perform the following steps:
 
-**Click the button above** or perform the following steps:
-1. Ensure [HACS is installed](https://www.hacs.xyz/docs/use/).
-2. Navigate to HACS on your Home Assistant
-3. Search for "Wiser by Feller"
-4. Click "Download" in the bottom right corner and follow the instructions.
+1. Navigate to Settings → Marketplace.
+2. Search for Wiser by Feller.
+3. Select the integration.
+4. Click Install on right below the Title and folow the instructions.
 
 ### Manual installation
 Copy the directory `custom_components/wiser_by_feller` into your `custom_components` directory.
