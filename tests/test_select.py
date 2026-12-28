@@ -1,5 +1,6 @@
 """Tests for the release channel select entity."""
 
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import ClientResponseError
@@ -39,6 +40,47 @@ async def test_release_channel_state(target, option):
     assert entity.unique_id == "018634_b_000342_release_channel"
     assert entity.available is True
     assert entity.current_option == option
+    assert entity.current_option in entity.options
+
+
+async def test_release_channel_custom_channel_preserved(caplog):
+    """Unknown/custom channels remain visible in options without warning spam."""
+    coord = _make_coordinator("SELL_2_3_0")
+    entity = WiserReleaseChannelEntity(coord)
+    entity.async_write_ha_state = MagicMock()
+
+    with caplog.at_level(logging.WARNING):
+        await entity.async_update()
+        await entity.async_update()
+
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert entity.available is True
+    assert entity.current_option == "SELL_2_3_0"
+    assert entity.current_option in entity.options
+    assert "official" in entity.options
+    assert "preview" in entity.options
+
+    # Selecting the custom option sends it back unchanged.
+    await entity.async_select_option("SELL_2_3_0")
+    coord.api.async_set_updates_channel.assert_awaited_with("SELL_2_3_0")
+
+    # Switching to a known option still works.
+    await entity.async_select_option("official")
+    coord.api.async_set_updates_channel.assert_awaited_with(None)
+    assert entity.current_option == "official"
+
+    # Once the gateway reports a known channel, options return to the defaults.
+    coord.api.async_get_updates_channel.return_value = None
+    await entity.async_update()
+    assert entity.options == ["official", "preview"]
+    assert entity.current_option == "official"
+
+
+async def test_release_channel_rejects_unsupported_option():
+    """Selecting an option not in options raises ValueError."""
+    entity = WiserReleaseChannelEntity(_make_coordinator())
+    with pytest.raises(ValueError, match="Unsupported firmware release channel"):
+        await entity.async_select_option("unknown_channel")
 
 
 async def test_release_channel_unavailable_on_error():

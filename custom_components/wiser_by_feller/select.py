@@ -142,16 +142,27 @@ class WiserReleaseChannelEntity(SelectEntity):
             return
 
         self._attr_available = True
-        self._attr_current_option = next(
-            (option for option, name in CHANNELS.items() if name == target), None
-        )
-        if self._attr_current_option is None:
-            _LOGGER.warning("Unknown firmware release channel: %s", target)
+        option = next((opt for opt, name in CHANNELS.items() if name == target), None)
+        if option is not None:
+            self._attr_options = list(CHANNELS)
+            self._attr_current_option = option
+        elif isinstance(target, str) and target:
+            if self._attr_current_option != target:
+                _LOGGER.debug("Custom firmware release channel: %s", target)
+            self._attr_options = [*CHANNELS, target]
+            self._attr_current_option = target
+        else:
+            self._attr_options = list(CHANNELS)
+            self._attr_current_option = None
+            _LOGGER.warning("Unknown firmware release channel: %r", target)
 
     async def async_select_option(self, option: str) -> None:
         """Change the release channel."""
+        if option not in self._attr_options:
+            raise ValueError(f"Unsupported firmware release channel: {option}")
+        target = CHANNELS.get(option, option)
         try:
-            await self.coordinator.api.async_set_updates_channel(CHANNELS[option])
+            await self.coordinator.api.async_set_updates_channel(target)
         except REQUEST_ERRORS as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,

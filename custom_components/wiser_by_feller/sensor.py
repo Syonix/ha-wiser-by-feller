@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
@@ -378,17 +378,19 @@ class WiserLastRebootEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity)
         self._attr_has_entity_name = True
 
     @property
-    def native_value(self) -> datetime:
+    def native_value(self) -> datetime | None:
         """Return the value reported by the sensor.
 
         The API returns seconds since reboot. If we ingest that in HA, we have a state change each second,
         which is not ideal. Therefore, we calculate the timestamp of the last reboot. We return the new value only,
         if it differs more than the configured threshold.
         """
-        assert self.coordinator.system_health is not None
-        new_value = dt_util.utcnow() - dt_util.dt.timedelta(
-            seconds=self.coordinator.system_health["uptime"]
-        )
+        if self.coordinator.system_health is None:
+            return None
+        uptime = self.coordinator.system_health.get("uptime")
+        if uptime is None:
+            return None
+        new_value = dt_util.utcnow() - timedelta(seconds=uptime)
 
         if self.hass:
             current = self.hass.states.get(self.entity_id)

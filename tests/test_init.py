@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiowiserbyfeller import UnsuccessfulRequest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -76,6 +76,58 @@ async def test_setup_entry_calls_first_refresh(
 ):
     """async_setup_entry triggers an initial coordinator refresh."""
     mock_coordinator.async_config_entry_first_refresh.assert_called_once()
+
+
+async def test_setup_entry_calls_ws_init_after_first_refresh(
+    hass, mock_config_entry, mock_coordinator
+):
+    """ws_init() must only run after a successful first refresh."""
+    events: list[str] = []
+
+    async def _first_refresh():
+        events.append("first_refresh")
+
+    mock_coordinator.async_config_entry_first_refresh = AsyncMock(
+        side_effect=_first_refresh
+    )
+    mock_coordinator.ws_init = MagicMock(side_effect=lambda: events.append("ws_init"))
+
+    mock_config_entry.add_to_hass(hass)
+    with (
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert events == ["first_refresh", "ws_init"]
+
+
+async def test_setup_entry_does_not_call_ws_init_when_first_refresh_fails(
+    hass, mock_config_entry, mock_coordinator
+):
+    """A failed first refresh must not start the background WebSocket task."""
+    mock_coordinator.async_config_entry_first_refresh = AsyncMock(
+        side_effect=ConfigEntryNotReady("unreachable")
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    with (
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    mock_coordinator.ws_init.assert_not_called()
 
 
 async def test_setup_entry_forwards_all_platforms(

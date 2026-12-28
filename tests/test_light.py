@@ -92,19 +92,32 @@ def test_onoff_entity_is_off():
 
 
 async def test_onoff_turn_on_calls_api():
-    """async_turn_on calls load.async_switch_on()."""
-    load = _make_load(OnOff)
+    """async_turn_on calls load.async_switch_on() and sets optimistic bri to 10000."""
+    load = _make_load(OnOff, raw_state={"bri": 0})
     entity = WiserOnOffEntity(_make_coordinator(), load, _make_device(), None)
     await entity.async_turn_on()
     load.async_switch_on.assert_called_once()
+    assert load.raw_state["bri"] == 10000
+
+
+async def test_onoff_turn_on_off_with_none_raw_state():
+    """OnOff turn_on/turn_off do not crash when raw_state is None."""
+    load = _make_load(OnOff)
+    load.raw_state = None
+    entity = WiserOnOffEntity(_make_coordinator(), load, _make_device(), None)
+    await entity.async_turn_on()
+    await entity.async_turn_off()
+    load.async_switch_on.assert_called_once()
+    load.async_switch_off.assert_called_once()
 
 
 async def test_onoff_turn_off_calls_api():
-    """async_turn_off calls load.async_switch_off()."""
-    load = _make_load(OnOff)
+    """async_turn_off calls load.async_switch_off() and sets optimistic bri to 0."""
+    load = _make_load(OnOff, raw_state={"bri": 10000})
     entity = WiserOnOffEntity(_make_coordinator(), load, _make_device(), None)
     await entity.async_turn_off()
     load.async_switch_off.assert_called_once()
+    assert load.raw_state["bri"] == 0
 
 
 # ── WiserOnOffSwitchEntity ────────────────────────────────────────────────────
@@ -160,19 +173,46 @@ def test_dim_brightness_conversion():
 
 
 async def test_dim_turn_on_with_brightness_calls_set_bri():
-    """async_turn_on with ATTR_BRIGHTNESS converts and calls load.async_set_bri."""
+    """async_turn_on with ATTR_BRIGHTNESS converts, calls set_bri, and updates raw_state."""
     load = _make_load(Dim, raw_state={"bri": 0})
     entity = WiserDimEntity(_make_coordinator(), load, _make_device(), None)
     await entity.async_turn_on(**{ATTR_BRIGHTNESS: 128})
-    load.async_set_bri.assert_called_once_with(brightness_to_wiser(128))
+    expected = brightness_to_wiser(128)
+    load.async_set_bri.assert_called_once_with(expected)
+    assert load.raw_state["bri"] == expected
 
 
 async def test_dim_turn_on_without_brightness_calls_switch_on():
-    """async_turn_on without brightness falls back to load.async_switch_on."""
+    """async_turn_on without brightness falls back to switch_on and defaults bri to 10000."""
     load = _make_load(Dim, raw_state={"bri": 0})
     entity = WiserDimEntity(_make_coordinator(), load, _make_device(), None)
     await entity.async_turn_on()
     load.async_switch_on.assert_called_once()
+    assert load.raw_state["bri"] == 10000
+
+
+async def test_dim_turn_on_without_brightness_preserves_nonzero_bri():
+    """async_turn_on without brightness preserves existing non-zero raw_state['bri']."""
+    load = _make_load(Dim, raw_state={"bri": 5000})
+    entity = WiserDimEntity(_make_coordinator(), load, _make_device(), None)
+    await entity.async_turn_on()
+    load.async_switch_on.assert_called_once()
+    assert load.raw_state["bri"] == 5000
+
+
+async def test_dim_handles_none_raw_state():
+    """Dim entity guards raw_state=None across properties and turn_on/turn_off."""
+    load = _make_load(Dim)
+    load.raw_state = None
+    entity = WiserDimEntity(_make_coordinator(), load, _make_device(), None)
+    assert entity.is_on is None
+    assert entity.brightness is None
+    await entity.async_turn_on(**{ATTR_BRIGHTNESS: 128})
+    await entity.async_turn_on()
+    await entity.async_turn_off()
+    load.async_set_bri.assert_called_once_with(brightness_to_wiser(128))
+    load.async_switch_on.assert_called_once()
+    load.async_switch_off.assert_called_once()
 
 
 # ── WiserDimTwEntity ──────────────────────────────────────────────────────────
@@ -198,6 +238,32 @@ async def test_dim_tw_turn_on_with_ct_calls_set_bri_ct():
     entity = WiserDimTwEntity(_make_coordinator(), load, _make_device(), None)
     await entity.async_turn_on(**{ATTR_COLOR_TEMP_KELVIN: 2700})
     load.async_set_bri_ct.assert_called_once()
+
+
+async def test_dim_tw_turn_on_without_kwargs_sets_valid_bri():
+    """TW async_turn_on without kwargs preserves non-zero bri or defaults to 10000."""
+    load = _make_load(DaliTw, raw_state={"bri": 0, "ct": 3000})
+    entity = WiserDimTwEntity(_make_coordinator(), load, _make_device(), None)
+    await entity.async_turn_on()
+    assert load.raw_state["bri"] == 10000
+
+    load.raw_state["bri"] = 4200
+    await entity.async_turn_on()
+    assert load.raw_state["bri"] == 4200
+
+
+async def test_dim_tw_handles_none_raw_state():
+    """TW entity guards raw_state=None across properties and actions."""
+    load = _make_load(DaliTw)
+    load.raw_state = None
+    entity = WiserDimTwEntity(_make_coordinator(), load, _make_device(), None)
+    assert entity.is_on is None
+    assert entity.brightness is None
+    assert entity.color_temp_kelvin is None
+    await entity.async_turn_on(**{ATTR_COLOR_TEMP_KELVIN: 2700})
+    await entity.async_turn_on()
+    await entity.async_turn_off()
+    load.async_set_bri_ct.assert_called_once_with(10000, 2700)
 
 
 # ── WiserDimRgbwEntity ────────────────────────────────────────────────────────
@@ -226,6 +292,34 @@ async def test_dim_rgbw_turn_on_with_color_calls_set_bri_rgbw():
     entity = WiserDimRgbwEntity(_make_coordinator(), load, _make_device(), None)
     await entity.async_turn_on(**{ATTR_RGBW_COLOR: (255, 0, 0, 0)})
     load.async_set_bri_rgbw.assert_called_once()
+
+
+async def test_dim_rgbw_turn_on_without_kwargs_sets_valid_bri():
+    """RGBW async_turn_on without kwargs preserves non-zero bri or defaults to 10000."""
+    load = _make_load(
+        DaliRgbw, raw_state={"bri": 0, "red": 0, "green": 0, "blue": 0, "white": 0}
+    )
+    entity = WiserDimRgbwEntity(_make_coordinator(), load, _make_device(), None)
+    await entity.async_turn_on()
+    assert load.raw_state["bri"] == 10000
+
+    load.raw_state["bri"] = 3300
+    await entity.async_turn_on()
+    assert load.raw_state["bri"] == 3300
+
+
+async def test_dim_rgbw_handles_none_raw_state():
+    """RGBW entity guards raw_state=None across properties and actions."""
+    load = _make_load(DaliRgbw)
+    load.raw_state = None
+    entity = WiserDimRgbwEntity(_make_coordinator(), load, _make_device(), None)
+    assert entity.is_on is None
+    assert entity.brightness is None
+    assert entity.rgbw_color is None
+    await entity.async_turn_on(**{ATTR_RGBW_COLOR: (255, 0, 0, 0)})
+    await entity.async_turn_on()
+    await entity.async_turn_off()
+    load.async_set_bri_rgbw.assert_called_once_with(10000, 255, 0, 0, 0)
 
 
 # ── impulse load excluded from light platform ─────────────────────────────────
