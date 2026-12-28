@@ -172,6 +172,18 @@
       },
       "valve_opening": {
         "name": "Ventilöffnung"
+      },
+      "devices_count": {
+        "name": "Geräteanzahl"
+      },
+      "devices_synced": {
+        "name": "Synchronisierte Geräte"
+      },
+      "devices_max_last_seen": {
+        "name": "Maximale Zeit seit letzter Meldung"
+      },
+      "last_seen": {
+        "name": "Zuletzt gesehen"
       }
     },
     "update": {

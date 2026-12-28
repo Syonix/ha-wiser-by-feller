@@ -150,6 +150,8 @@ def mock_coordinator(mock_config_entry, mock_gateway):
     coord.hvac_groups = {}
     coord.system_flags = []
     coord.system_health = MOCK_SYSTEM_HEALTH
+    coord.devices_info = None
+    coord.firmware_versions = {}
     coord.ws_connected = True
 
     # Gateway

@@ -11,7 +11,7 @@ import logging
 from types import MappingProxyType
 from typing import Any
 
-from aiohttp import ClientSession
+from aiohttp import ClientError, ClientSession
 from aiowiserbyfeller import (
     AuthorizationFailed,
     Button,
@@ -99,6 +99,7 @@ class WiserData:
     system_flags: list[SystemFlag] = field(default_factory=list)
     managed_buttons: dict[int, Button] = field(default_factory=dict)
     system_health: dict[str, Any] = field(default_factory=dict)
+    devices_info: dict[str, Any] | None = None
     device_faults: dict[str, dict[tuple[int, str], str]] | None = None
 
 
@@ -145,6 +146,9 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         self._sensors: dict[int, Any] | None = None
         self._system_flags: list[Any] | None = None
         self._system_health: dict[str, Any] | None = None
+        self._devices_info: dict[str, Any] | None = None
+        self._firmware_versions: dict[str, str] = {}
+        self._firmware_versions_loaded = False
         self._hvac_groups: dict[int, Any] | None = None
         self._assigned_thermostats: dict[str, int] = {}
         self._jobs: dict[int, Any] | None = None
@@ -189,6 +193,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
             system_flags=list(self._system_flags or []),
             managed_buttons=dict(self._managed_buttons or {}),
             system_health=dict(self._system_health or {}),
+            devices_info=self._devices_info,
             device_faults=self._device_faults,
         )
 
@@ -293,6 +298,16 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
     def system_health(self) -> dict[str, Any] | None:
         """A dict containing system health information of the connected µGateway."""
         return self._system_health
+
+    @property
+    def devices_info(self) -> dict[str, Any] | None:
+        """Summary info from /api/devices/info (count, synced, max_last_seen)."""
+        return self._devices_info
+
+    @property
+    def firmware_versions(self) -> dict[str, str]:
+        """Map of firmware ID (FWID) -> human-readable version string."""
+        return self._firmware_versions
 
     @property
     def system_flags(self) -> list[SystemFlag] | None:
@@ -826,6 +841,8 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
 
             async with asyncio.timeout(10):
                 await self.async_update_system_health()
+
+            await self._async_update_gen_b_diagnostics()
 
             if self.supports_feature(MIN_FIRMWARE_DEVICE_FAULTS):
                 async with asyncio.timeout(10):
@@ -1460,6 +1477,43 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         """Update Wiser system health from µGateway."""
         _LOGGER.debug("Attempting to update system health from µGateway...")
         self._system_health = await self._api.async_get_system_health()
+
+    async def _async_update_gen_b_diagnostics(self) -> None:
+        """Fetch optional Gen B firmware version map and devices/info summary."""
+        if not self.is_gen_b:
+            return
+        if not self._firmware_versions_loaded:
+            await self._async_load_firmware_versions()
+        await self._async_update_devices_info()
+
+    async def _async_update_devices_info(self) -> None:
+        """Fetch /api/devices/info summary, ignoring unsupported firmware errors."""
+        try:
+            async with asyncio.timeout(10):
+                info = await self._api.async_get_devices_info()
+        except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+            _LOGGER.debug("Unable to fetch devices/info: %s", err)
+            return
+        if isinstance(info, dict):
+            self._devices_info = info
+
+    async def _async_load_firmware_versions(self) -> None:
+        """Cache FWID -> human-readable version mapping from updater/installed once."""
+        self._firmware_versions_loaded = True
+        try:
+            async with asyncio.timeout(10):
+                installed = await self._api.async_get_updater_installed()
+        except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+            _LOGGER.debug("Unable to fetch installed firmware versions: %s", err)
+            return
+        if isinstance(installed, list):
+            self._firmware_versions = {
+                str(entry["FWID"]): str(entry["version"])
+                for entry in installed
+                if isinstance(entry, dict)
+                and entry.get("FWID") is not None
+                and entry.get("version") is not None
+            }
 
     async def async_update_gateway_info(self) -> None:
         """Update Wiser gateway info from µGateway."""

@@ -36,8 +36,11 @@ from custom_components.wiser_by_feller import const as const_mod
 from custom_components.wiser_by_feller.const import DOMAIN
 from custom_components.wiser_by_feller.coordinator import WiserCoordinator
 from custom_components.wiser_by_feller.sensor import (
+    GW_DEVICE_INFO_SENSORS,
     GW_SENSORS,
     WiserCo2SensorEntity,
+    WiserDeviceLastSeenEntity,
+    WiserDevicesInfoEntity,
     WiserHailSensorEntity,
     WiserHumiditySensorEntity,
     WiserHvacValveLevelEntity,
@@ -94,6 +97,7 @@ def _make_device():
     device.a_name = "Druckschalter 1K"
     device.combined_serial_number = "011110_B_000064"
     device.outputs = []
+    device.raw_data = {}
     return device
 
 
@@ -768,3 +772,46 @@ def test_hvac_valve_level_sensor():
 
     group.heating_cooling_level = None
     assert entity.native_value is None
+
+
+# ── devices/info, last_seen, and sensor metadata ─────────────────────────────
+
+
+def test_devices_info_and_last_seen_sensors():
+    """GW devices/info and per-device last_seen sensors stay disabled by default."""
+    coord = _make_coordinator()
+    coord.devices_info = {"count": 12, "synced": True, "max_last_seen": 45}
+    coord.loads = {}
+    device = _make_device()
+    device.raw_data = {"last_seen": 18}
+    coord.devices = {device.id: device}
+
+    info_entities = {
+        desc.key: WiserDevicesInfoEntity(coord, desc) for desc in GW_DEVICE_INFO_SENSORS
+    }
+    assert info_entities["devices_count"].native_value == 12
+    assert info_entities["devices_synced"].native_value is True
+    assert info_entities["devices_max_last_seen"].native_value == 45
+    assert all(
+        e.entity_registry_enabled_default is False for e in info_entities.values()
+    )
+
+    last_seen = WiserDeviceLastSeenEntity(coord, device)
+    assert last_seen.native_value == 18
+    assert last_seen.entity_registry_enabled_default is False
+
+
+def test_sensor_metadata_extra_state_attributes():
+    """Optional sensor metadata attrs are exposed when non-None."""
+    coord = _make_coordinator()
+    sensor = _make_sensor(Wind)
+    sensor.cardinal_direction = "NW"
+    sensor.displayed_name = "Roof Wind"
+    sensor.weather_station_sensor = True
+    entity = WiserWindSpeedSensorEntity(coord, _make_device(), None, sensor)
+
+    assert entity.extra_state_attributes == {
+        "cardinal_direction": "NW",
+        "displayed_name": "Roof Wind",
+        "weather_station_sensor": True,
+    }

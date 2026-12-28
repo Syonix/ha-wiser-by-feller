@@ -172,6 +172,18 @@
       },
       "valve_opening": {
         "name": "Valve opening"
+      },
+      "devices_count": {
+        "name": "Devices count"
+      },
+      "devices_synced": {
+        "name": "Devices synced"
+      },
+      "devices_max_last_seen": {
+        "name": "Max device last seen"
+      },
+      "last_seen": {
+        "name": "Last seen"
       }
     },
     "update": {
