@@ -10,14 +10,15 @@ Use your Wiser by Feller smart light switches, cover controls and scene buttons 
 > This integration implements [Wiser by Feller](https://wiser.feller.ch) and not [Wiser by Schneider Electric](https://www.se.com/de/de/product-range/65635-wiser/), which is a competing Smart Home platform (and is not compatible). It es even more confusing, as Feller (the company) is a local subsidiary of Schneider Electric, catering only to the Swiss market.
 
 ## 📦 Installation
-### Using Home Assistant Community Store (HACS)
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Syonix&repository=ha-wiser-by-feller)
+### Using the Home Assistant Marketplace
+[![Open this integration in the Marketplace of your Home Assistant instance.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Syonix&repository=ha-wiser-by-feller&category=integration)
 
 **Click the button above** or perform the following steps:
-1. Ensure [HACS is installed](https://www.hacs.xyz/docs/use/).
-2. Navigate to HACS on your Home Assistant
-3. Search for "Wiser by Feller"
-4. Click "Download" in the bottom right corner and follow the instructions.
+1. Go to **Settings → Marketplace**.
+2. Search for **Wiser by Feller** and open it.
+
+> [!NOTE]
+> The Marketplace requires Home Assistant 2026.11 or newer. On older versions, install the integration via [HACS](https://www.hacs.xyz/docs/use/).
 
 ### Manual installation
 Copy the directory `custom_components/wiser_by_feller` into your `custom_components` directory.
@@ -55,12 +56,12 @@ To remove the integration from Home Assistant:
 2. Find **Wiser by Feller** and click on it.
 3. Click the three-dot menu (⋮) in the top-right corner and select **Delete**.
 
-This removes all entities, devices, and configuration associated with this integration. Your Wiser setup is not affected — devices continue to work normally through the Wiser app.
+This removes all entities, devices, and configuration associated with this integration. Your Wiser setup is not affected, devices continue to work normally through the Wiser app.
 
-If you also installed via HACS and want to remove the files:
-1. Open HACS and navigate to **Integrations**.
-2. Find **Wiser by Feller**, click the three-dot menu, and select **Remove**.
-3. Restart Home Assistant.
+If you installed via the Marketplace and want to remove the files:
+1. Go to **Settings → Marketplace** and open **Wiser by Feller**.
+2. Click the three-dot menu (⋮) in the top-right corner and select **Uninstall**.
+3. Restart Home Assistant if prompted.
 
 ## 🧰 Basic functionality
 Wiser by Feller devices always consist of two parts: The control front and the base module. There are switching base modules (for light switches and cover controllers) and non-switching base modules (for scene buttons and secondary controls).
