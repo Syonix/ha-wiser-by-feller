@@ -196,6 +196,21 @@
         "name": "Heizen/Kühlen gesperrt"
       }
     },
+    "event": {
+      "button_event": {
+        "name": "Taste {channel}",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "click": "Klick",
+              "press": "Drücken",
+              "release": "Loslassen",
+              "long_press": "Langer Druck"
+            }
+          }
+        }
+      }
+    },
     "select": {
       "release_channel": {
         "name": "Firmware-Releasekanal",

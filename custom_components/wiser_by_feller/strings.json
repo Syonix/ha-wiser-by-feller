@@ -226,6 +226,21 @@
       "hvac_excluded": {
         "name": "Heating/cooling excluded"
       }
+    },
+    "event": {
+      "button_event": {
+        "name": "Button {channel}",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "click": "Click",
+              "press": "Press",
+              "release": "Release",
+              "long_press": "Long press"
+            }
+          }
+        }
+      }
     }
   },
   "selector": {

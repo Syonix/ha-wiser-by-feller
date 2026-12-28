@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 import contextlib
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -157,6 +158,9 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         self._hvac_group_operations: dict[int, str] | None = None
         self._impulse_loads: dict[int, bool] = {}
         self._findme_button_future: asyncio.Future[Any] | None = None
+        self._button_event_listeners: dict[
+            int, list[Callable[[str, dict[str, Any]], None]]
+        ] = {}
         self._database_hash: str | None = None
         self._last_updater_event: dict[str, Any] | None = None
         self._topology_refresh_task: asyncio.Task[None] | None = None
@@ -908,6 +912,26 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
                         err,
                     )
 
+    def register_button_event_listener(
+        self,
+        button_id: int,
+        callback_fn: Callable[[str, dict[str, Any]], None],
+    ) -> Callable[[], None]:
+        """Register a listener for WS button events and return an unsubscribe callback."""
+        listeners = self._button_event_listeners.setdefault(button_id, [])
+        listeners.append(callback_fn)
+
+        def _unsubscribe() -> None:
+            current = self._button_event_listeners.get(button_id)
+            if current is None:
+                return
+            if callback_fn in current:
+                current.remove(callback_fn)
+            if not current:
+                self._button_event_listeners.pop(button_id, None)
+
+        return _unsubscribe
+
     def _handle_ws_system_event(self, data: dict[str, Any]) -> bool:
         """Handle database_hash and updater WS events. Return True if handled."""
         if "database_hash" in data:
@@ -1063,6 +1087,12 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
             if button_id is None or event is None:
                 _LOGGER.debug("Ignoring incomplete button event: %s", btn)
                 return
+            event_attrs: dict[str, Any] = {
+                "button_id": button_id,
+                "type": cmd.get("type"),
+            }
+            for listener in list(self._button_event_listeners.get(button_id, ())):
+                listener(event, event_attrs)
             if self.config_entry is not None:
                 self.hass.bus.async_fire(
                     EVENT_BUTTON,
