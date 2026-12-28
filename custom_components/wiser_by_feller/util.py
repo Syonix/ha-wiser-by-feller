@@ -95,16 +95,29 @@ def brightness_to_wiser(brightness: int) -> int:
     return int(brightness / 255 * 10000)
 
 
-def wiser_to_cover_position(value: int | None) -> int | None:
-    """Convert a Wiser cover position (0..10000) to a HA cover position (100..0)."""
+def wiser_to_cover_position(value: int | None, *, invert: bool = True) -> int | None:
+    """Convert a Wiser cover position (0..10000) to a HA cover position (0..100).
+
+    For blinds/shades (`invert=True`), Wiser 0 (retracted/up) maps to HA 100 (open)
+    and Wiser 10000 (extended/down) maps to HA 0 (closed).
+    For awnings (`invert=False`), Wiser 0 (retracted/in) maps to HA 0 (closed)
+    and Wiser 10000 (extended/out) maps to HA 100 (open).
+    """
     if value is None:
         return None
-    return 100 - int(value / 100)
+    position = int(value / 100)
+    return 100 - position if invert else position
 
 
-def cover_position_to_wiser(cover_position: int) -> int:
-    """Convert a HA cover position (100..0) to a Wiser cover position (0..10000)."""
-    return (100 - cover_position) * 100
+def cover_position_to_wiser(cover_position: int, *, invert: bool = True) -> int:
+    """Convert a HA cover position (0..100) to a Wiser cover position (0..10000).
+
+    For blinds/shades (`invert=True`), HA 100 (open) maps to Wiser 0 and HA 0 (closed)
+    maps to Wiser 10000.
+    For awnings (`invert=False`), HA 0 (closed/retracted) maps to Wiser 0 and
+    HA 100 (open/extended) maps to Wiser 10000.
+    """
+    return (100 - cover_position) * 100 if invert else cover_position * 100
 
 
 def wiser_to_cover_tilt(value: int | None) -> int | None:

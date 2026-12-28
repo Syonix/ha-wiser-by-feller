@@ -92,8 +92,11 @@ class WiserRelayEntity(WiserEntity, CoverEntity):
             CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
         )
 
+        self._is_awning = load.kind == KIND_AWNING
         # There is no suitable default for "motor", so we use shade.
-        self._attr_device_class = CoverDeviceClass.SHADE
+        self._attr_device_class = (
+            CoverDeviceClass.AWNING if self._is_awning else CoverDeviceClass.SHADE
+        )
         self._tracking_task: asyncio.Task[None] | None = None
 
     @property
@@ -101,22 +104,33 @@ class WiserRelayEntity(WiserEntity, CoverEntity):
         """Return if the cover is closed or not."""
         if self._load.state is None or self._load.state.get("level") is None:
             return None
-        return self._load.state["level"] == 10000
+        closed_level = 0 if self._is_awning else 10000
+        return self._load.state["level"] == closed_level
 
     @property
     def is_moving(self) -> bool:
         """Return if the cover is moving or not."""
-        return "moving" in self._load.state and self._load.state["moving"] != "stop"
+        return (
+            self._load.state is not None
+            and "moving" in self._load.state
+            and self._load.state["moving"] != "stop"
+        )
 
     @property
     def is_opening(self) -> bool:
         """Return if the cover is opening or not."""
-        return "moving" in self._load.state and self._load.state["moving"] == "up"
+        if self._load.state is None:
+            return False
+        opening_direction = "down" if self._is_awning else "up"
+        return self._load.state.get("moving") == opening_direction
 
     @property
     def is_closing(self) -> bool:
         """Return if the cover is closing or not."""
-        return "moving" in self._load.state and self._load.state["moving"] == "down"
+        if self._load.state is None:
+            return False
+        closing_direction = "up" if self._is_awning else "down"
+        return self._load.state.get("moving") == closing_direction
 
     async def async_stop_cover(self, **kwargs):
         """Stop the cover."""
@@ -124,12 +138,12 @@ class WiserRelayEntity(WiserEntity, CoverEntity):
 
     async def async_open_cover(self, **kwargs):
         """Open the cover."""
-        await self._load.async_set_level(0)
+        await self._load.async_set_level(10000 if self._is_awning else 0)
         self.start_tracking()
 
     async def async_close_cover(self, **kwargs):
         """Close cover."""
-        await self._load.async_set_level(10000)
+        await self._load.async_set_level(0 if self._is_awning else 10000)
         self.start_tracking()
 
     def start_tracking(self) -> None:
@@ -203,24 +217,21 @@ class WiserCoverEntity(WiserRelayEntity, CoverEntity):
             | CoverEntityFeature.SET_POSITION
         )
 
-        # There is no suitable default for "motor", so we use shade.
-        self._attr_device_class = (
-            CoverDeviceClass.AWNING
-            if load.kind == KIND_AWNING
-            else CoverDeviceClass.SHADE
-        )
-
     @property
     def current_cover_position(self) -> int | None:
         """Return current position of cover. None is unknown, 0 is closed, 100 is fully open."""
         if self._load.state is None or self._load.state.get("level") is None:
             return None
 
-        return wiser_to_cover_position(self._load.state["level"])
+        return wiser_to_cover_position(
+            self._load.state["level"], invert=not self._is_awning
+        )
 
     async def async_set_cover_position(self, **kwargs):
         """Move the cover to a specific position."""
-        level = cover_position_to_wiser(kwargs.get(_POSITION))
+        level = cover_position_to_wiser(
+            kwargs.get(_POSITION), invert=not self._is_awning
+        )
         await self._load.async_set_level(level)
         self.start_tracking()
 

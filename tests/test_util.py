@@ -56,6 +56,25 @@ def test_cover_position_round_trip():
 def test_cover_position_none():
     """None cover position returns None without error."""
     assert wiser_to_cover_position(None) is None
+    assert wiser_to_cover_position(None, invert=False) is None
+
+
+def test_cover_position_non_inverted():
+    """With invert=False (awnings), Wiser 0 → HA 0 (closed) and Wiser 10000 → HA 100 (open)."""
+    assert wiser_to_cover_position(0, invert=False) == 0
+    assert wiser_to_cover_position(3000, invert=False) == 30
+    assert wiser_to_cover_position(10000, invert=False) == 100
+
+
+def test_cover_position_non_inverted_round_trip():
+    """Round-trip non-inverted cover position conversion preserves values."""
+    for ha_val in (0, 30, 50, 100):
+        assert (
+            wiser_to_cover_position(
+                cover_position_to_wiser(ha_val, invert=False), invert=False
+            )
+            == ha_val
+        )
 
 
 def test_cover_tilt_round_trip():

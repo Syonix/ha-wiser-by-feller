@@ -187,6 +187,91 @@ async def test_set_cover_position_calls_api_with_converted_value():
     await entity.stop_tracking()
 
 
+# ── Awning (KIND_AWNING) ──────────────────────────────────────────────────────
+
+
+def test_awning_retracted_is_closed_and_position_zero():
+    """Retracted awning (Wiser level 0) reports HA position 0 and is_closed True."""
+    load = _make_motor(kind=KIND_AWNING, state={"level": 0, "moving": "stop"})
+    entity = WiserCoverEntity(_make_coordinator(), load, _make_device(), None)
+    assert entity.current_cover_position == 0
+    assert entity.is_closed is True
+
+
+def test_awning_extended_is_open_and_position_100():
+    """Extended awning (Wiser level 10000) reports HA position 100 and is_closed False."""
+    load = _make_motor(kind=KIND_AWNING, state={"level": 10000, "moving": "stop"})
+    entity = WiserCoverEntity(_make_coordinator(), load, _make_device(), None)
+    assert entity.current_cover_position == 100
+    assert entity.is_closed is False
+
+
+def test_awning_partial_position():
+    """Partially extended awning (Wiser level 3000) reports HA position 30 and is_closed False."""
+    load = _make_motor(kind=KIND_AWNING, state={"level": 3000, "moving": "stop"})
+    entity = WiserCoverEntity(_make_coordinator(), load, _make_device(), None)
+    assert entity.current_cover_position == 30
+    assert entity.is_closed is False
+
+
+async def test_awning_open_calls_set_level_10000():
+    """async_open_cover extends an awning by setting Wiser level to 10000."""
+    load = _make_motor(kind=KIND_AWNING, state={"level": 0, "moving": "stop"})
+    entity = WiserCoverEntity(_make_coordinator(), load, _make_device(), None)
+    await entity.async_open_cover()
+    load.async_set_level.assert_called_once_with(10000)
+    await entity.stop_tracking()
+
+
+async def test_awning_close_calls_set_level_zero():
+    """async_close_cover retracts an awning by setting Wiser level to 0."""
+    load = _make_motor(kind=KIND_AWNING, state={"level": 10000, "moving": "stop"})
+    entity = WiserCoverEntity(_make_coordinator(), load, _make_device(), None)
+    await entity.async_close_cover()
+    load.async_set_level.assert_called_once_with(0)
+    await entity.stop_tracking()
+
+
+async def test_awning_set_cover_position_not_inverted():
+    """async_set_cover_position on an awning maps HA 30% to Wiser level 3000."""
+    load = _make_motor(kind=KIND_AWNING, state={"level": 0, "moving": "stop"})
+    entity = WiserCoverEntity(_make_coordinator(), load, _make_device(), None)
+    await entity.async_set_cover_position(**{CoverServiceArgument.POSITION: 30})
+    load.async_set_level.assert_called_once_with(3000)
+    await entity.stop_tracking()
+
+
+def test_awning_is_opening_when_moving_down():
+    """Awning extending (Wiser moving down) → is_opening True, is_closing False."""
+    load = _make_motor(kind=KIND_AWNING, state={"level": 5000, "moving": "down"})
+    entity = WiserCoverEntity(_make_coordinator(), load, _make_device(), None)
+    assert entity.is_opening is True
+    assert entity.is_closing is False
+
+
+def test_awning_is_closing_when_moving_up():
+    """Awning retracting (Wiser moving up) → is_closing True, is_opening False."""
+    load = _make_motor(kind=KIND_AWNING, state={"level": 5000, "moving": "up"})
+    entity = WiserCoverEntity(_make_coordinator(), load, _make_device(), None)
+    assert entity.is_closing is True
+    assert entity.is_opening is False
+
+
+async def test_relay_awning_semantics():
+    """Relay-mode awning uses AWNING device_class and non-inverted open/close/state."""
+    load = _make_motor(
+        kind=KIND_AWNING, sub_type="relay", state={"level": 0, "moving": "stop"}
+    )
+    entity = WiserRelayEntity(_make_coordinator(), load, _make_device(), None)
+    assert entity.device_class == CoverDeviceClass.AWNING
+    assert entity.is_closed is True
+    await entity.async_open_cover()
+    load.async_set_level.assert_called_with(10000)
+    await entity.async_close_cover()
+    load.async_set_level.assert_called_with(0)
+    await entity.stop_tracking()
+
+
 # ── WiserTiltableCoverEntity ──────────────────────────────────────────────────
 
 
