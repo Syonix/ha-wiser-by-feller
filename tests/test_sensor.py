@@ -11,6 +11,7 @@ from aiowiserbyfeller import (
     Device,
     Hail,
     Humidity,
+    HvacGroup,
     Rain,
     Temperature,
     Wind,
@@ -39,6 +40,7 @@ from custom_components.wiser_by_feller.sensor import (
     WiserCo2SensorEntity,
     WiserHailSensorEntity,
     WiserHumiditySensorEntity,
+    WiserHvacValveLevelEntity,
     WiserIlluminanceSensorEntity,
     WiserLastRebootEntity,
     WiserRainSensorEntity,
@@ -746,3 +748,23 @@ async def test_sensor_setup_missing_gateway_uses_title_fallback(
         ent_reg.async_get_entity_id("sensor", DOMAIN, "test_wiser_flash_free")
         is not None
     )
+
+
+# ── WiserHvacValveLevelEntity ─────────────────────────────────────────────────
+
+
+def test_hvac_valve_level_sensor():
+    """Valve opening sensor converts 0..10000 to percentage and handles None."""
+    group = MagicMock(spec=HvacGroup)
+    group.id = 10
+    group.heating_cooling_level = 6500
+    thermostat = _make_device()
+    coord = _make_coordinator()
+    entity = WiserHvacValveLevelEntity(coord, group, thermostat, None)
+
+    assert entity.native_value == 65.0
+    assert entity.native_unit_of_measurement == PERCENTAGE
+    assert entity.unique_id == f"{thermostat.id}_hvac_group_valve_opening"
+
+    group.heating_cooling_level = None
+    assert entity.native_value is None

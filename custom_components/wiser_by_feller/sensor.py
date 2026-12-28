@@ -14,6 +14,7 @@ from aiowiserbyfeller import (
     Device,
     Hail,
     Humidity,
+    HvacGroup,
     Rain,
     Sensor,
     Temperature,
@@ -49,6 +50,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 from slugify import slugify
 
+from .climate import WiserHvacGroupDeviceEntity, resolve_room
 from .const import DOMAIN, UNIT_PARTS_PER_MILLION
 from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity
@@ -317,6 +319,21 @@ async def async_setup_entry(
             entities.append(WiserHailSensorEntity(coordinator, device, room, sensor))
         elif isinstance(sensor, Window):
             entities.append(WiserWindowSensorEntity(coordinator, device, room, sensor))
+
+    for group in (
+        coordinator.hvac_groups.values() if coordinator.hvac_groups is not None else []
+    ):
+        if group.thermostat_ref is None:
+            continue
+        thermostat = coordinator.devices.get(group.thermostat_ref.unprefixed_address)
+        if thermostat is None:
+            continue
+        if coordinator.hvac_states is not None:
+            raw_state = coordinator.hvac_states.get(group.id)
+            if raw_state is not None:
+                group.raw_state = raw_state
+        room = resolve_room(coordinator, group)
+        entities.append(WiserHvacValveLevelEntity(coordinator, group, thermostat, room))
 
     if entities:
         async_add_entities(entities)
@@ -697,3 +714,45 @@ class WiserWindowSensorEntity(WiserSensorEntity, BinarySensorEntity):
         """Return True if the window is open."""
         val = self._sensor.value_window
         return bool(val) if val is not None else None
+
+
+class WiserHvacValveLevelEntity(WiserHvacGroupDeviceEntity, WiserEntity, SensorEntity):
+    """Diagnostic sensor reporting the valve opening percentage of an HVAC group."""
+
+    _hvac_group: HvacGroup
+    _attr_has_entity_name = True
+    _attr_translation_key = "valve_opening"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_suggested_display_precision = 0
+
+    def __init__(
+        self,
+        coordinator: WiserCoordinator,
+        hvac_group: HvacGroup,
+        thermostat: Device,
+        room: dict[str, Any] | None,
+    ) -> None:
+        """Set up the HVAC valve opening sensor entity."""
+        super().__init__(coordinator, None, None, room)
+        self._hvac_group = hvac_group
+        self._attr_device_unique_id = f"{thermostat.id}_hvac_group"
+        self._attr_unique_id = f"{thermostat.id}_hvac_group_valve_opening"
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated entity data from the coordinator."""
+        if self.coordinator.hvac_states is not None:
+            raw_state = self.coordinator.hvac_states.get(self._hvac_group.id)
+            if raw_state is not None:
+                self._hvac_group.raw_state = raw_state
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> float | None:
+        """Return valve opening percentage (0..100) from Wiser level (0..10000)."""
+        level = self._hvac_group.heating_cooling_level
+        if level is None:
+            return None
+        return round(level / 100, 1)

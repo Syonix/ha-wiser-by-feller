@@ -169,6 +169,9 @@
       },
       "sockets": {
         "name": "Sockets"
+      },
+      "valve_opening": {
+        "name": "Valve opening"
       }
     },
     "update": {
@@ -210,6 +213,18 @@
     "binary_sensor": {
       "fault": {
         "name": "Fault"
+      },
+      "hvac_window_open": {
+        "name": "Window open"
+      },
+      "hvac_sensor_error": {
+        "name": "Sensor error"
+      },
+      "hvac_valve_error": {
+        "name": "Valve error"
+      },
+      "hvac_excluded": {
+        "name": "Heating/cooling excluded"
       }
     }
   },
