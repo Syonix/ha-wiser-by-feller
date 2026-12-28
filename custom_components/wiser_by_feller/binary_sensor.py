@@ -5,7 +5,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from aiowiserbyfeller import Device, Hvac, HvacGroup, Load, SystemCondition, WestGroup
+from aiowiserbyfeller import (
+    Device,
+    Hail,
+    Hvac,
+    HvacGroup,
+    Load,
+    Rain,
+    SystemCondition,
+    WestGroup,
+    Window,
+)
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
@@ -18,9 +28,14 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .climate import WiserHvacGroupDeviceEntity, resolve_room
-from .const import DOMAIN
+from .const import BINARY_SENSOR_DOMAIN_BINARY, DOMAIN, OPTIONS_BINARY_SENSOR_DOMAIN
 from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity
+from .sensor import (
+    WiserHailSensorEntity,
+    WiserRainSensorEntity,
+    WiserWindowSensorEntity,
+)
 from .util import gateway_identifier
 
 PARALLEL_UPDATES = 0
@@ -116,6 +131,46 @@ async def async_setup_entry(
         for wg in (getattr(coordinator, "west_groups", None) or {}).values()
         if wg.id is not None
     )
+
+    if (
+        entry.options.get(OPTIONS_BINARY_SENSOR_DOMAIN, BINARY_SENSOR_DOMAIN_BINARY)
+        == BINARY_SENSOR_DOMAIN_BINARY
+        and coordinator.devices is not None
+        and coordinator.rooms is not None
+    ):
+        for sensor in coordinator.sensors.values() if coordinator.sensors else []:
+            if not isinstance(sensor, Rain | Hail | Window):
+                continue
+            sensor_device = (
+                coordinator.devices.get(sensor.device)
+                if sensor.device is not None
+                else None
+            )
+            if sensor_device is None:
+                continue
+            if coordinator.sensor_states is not None and sensor.id is not None:
+                state = coordinator.sensor_states.get(sensor.id)
+                if state is not None:
+                    sensor.raw_data = state
+            sensor_room = sensor.room
+            if isinstance(sensor_room, int):
+                s_room = coordinator.rooms.get(sensor_room)
+            elif isinstance(sensor_room, str):
+                s_room = {"name": sensor_room}
+            else:
+                s_room = None
+            if isinstance(sensor, Rain):
+                entities.append(
+                    WiserRainSensorEntity(coordinator, sensor_device, s_room, sensor)
+                )
+            elif isinstance(sensor, Hail):
+                entities.append(
+                    WiserHailSensorEntity(coordinator, sensor_device, s_room, sensor)
+                )
+            elif isinstance(sensor, Window):
+                entities.append(
+                    WiserWindowSensorEntity(coordinator, sensor_device, s_room, sensor)
+                )
 
     if entities:
         async_add_entities(entities)

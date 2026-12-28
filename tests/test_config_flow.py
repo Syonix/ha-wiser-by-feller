@@ -4,16 +4,25 @@ from unittest.mock import AsyncMock, patch
 
 from aiohttp import ClientResponseError, InvalidUrlClientError
 from aiohttp.client_exceptions import ConnectionTimeoutError
-from aiowiserbyfeller import UnsuccessfulRequest
+from aiowiserbyfeller import AuthorizationFailed, UnsuccessfulRequest
 from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.wiser_by_feller.const import CONF_IMPORTUSER, DOMAIN
+from custom_components.wiser_by_feller import async_migrate_entry
+from custom_components.wiser_by_feller.config_flow import _import_user_form_default
+from custom_components.wiser_by_feller.const import (
+    BINARY_SENSOR_DOMAIN_BINARY,
+    BINARY_SENSOR_DOMAIN_SENSOR,
+    CONF_IMPORTUSER,
+    DOMAIN,
+    OPTIONS_BINARY_SENSOR_DOMAIN,
+)
 from custom_components.wiser_by_feller.exceptions import CannotConnect, InvalidAuth
 
 MOCK_HOST = "192.168.1.100"
@@ -700,7 +709,10 @@ async def test_options_flow_save(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {"allow_missing_gateway_data": True}
+    assert entry.options == {
+        "allow_missing_gateway_data": True,
+        OPTIONS_BINARY_SENSOR_DOMAIN: BINARY_SENSOR_DOMAIN_BINARY,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -805,6 +817,263 @@ async def test_reauth_confirm_handles_unsuccessful_request(
             return_value=mock_api,
         ),
         patch("custom_components.wiser_by_feller.config_flow.Auth"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=USER_INPUT
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
+
+
+# ---------------------------------------------------------------------------
+# Full branch coverage (100% config_flow.py) & v1 -> v2 soft migration
+# ---------------------------------------------------------------------------
+
+
+async def test_user_flow_error_branches(hass: HomeAssistant, mock_setup_entry) -> None:
+    """Cover ClientResponseError 404/500, ConnectionTimeoutError, InvalidUrl, Exception."""
+    cases = [
+        (ClientResponseError(None, (), status=404), "abort", "not_wiser_gateway"),
+        (ClientResponseError(None, (), status=500), "form", "unknown"),
+        (ConnectionTimeoutError(), "form", "connection_timeout"),
+        (InvalidUrlClientError("bad"), "form", "invalid_host"),
+        (RuntimeError("boom"), "form", "unknown"),
+    ]
+    for exc, expected_type, expected_val in cases:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        with patch(
+            "custom_components.wiser_by_feller.config_flow.WiserByFellerAPI",
+            side_effect=exc,
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], user_input=USER_INPUT
+            )
+        if expected_type == "abort":
+            assert result["type"] is FlowResultType.ABORT
+            assert result["reason"] == expected_val
+        else:
+            assert result["type"] is FlowResultType.FORM
+            assert result["errors"] == {"base": expected_val}
+
+
+async def test_zeroconf_discovery_success_and_error(
+    hass: HomeAssistant, mock_setup_entry
+) -> None:
+    """Cover zeroconf discovery info error abort and site_info fallback."""
+    info = ZeroconfServiceInfo(
+        ip_address="192.168.1.100",
+        ip_addresses=["192.168.1.100"],
+        port=80,
+        hostname="wiser-test.local.",
+        type="_http._tcp.local.",
+        name="wiser-test._http._tcp.local.",
+        properties={},
+    )
+    with patch(
+        "custom_components.wiser_by_feller.config_flow.WiserByFellerAPI",
+        side_effect=RuntimeError("nope"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=info
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_wiser_gateway"
+
+    mock_api = AsyncMock()
+    mock_api.async_get_info.return_value = {"sn": MOCK_SN, "hostname": "wiser-test"}
+    mock_api.async_get_site_info.side_effect = UnsuccessfulRequest("boom")
+    with (
+        patch(
+            "custom_components.wiser_by_feller.config_flow.WiserByFellerAPI",
+            return_value=mock_api,
+        ),
+        patch("custom_components.wiser_by_feller.config_flow.Auth"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=info
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+
+async def test_reconfigure_error_branches(
+    hass: HomeAssistant, mock_setup_entry
+) -> None:
+    """Cover every reconfigure exception branch and import_user unknown fallback."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "host": MOCK_HOST,
+            "token": "old-token",
+            "sn": MOCK_SN,
+            CONF_IMPORTUSER: "<unknown>",
+        },
+        unique_id=MOCK_SN,
+    )
+    entry.add_to_hass(hass)
+
+    cases = [
+        (CannotConnect("not a directory"), "form", "invalid_import_user"),
+        (CannotConnect("no site info"), "form", "no_site_info"),
+        (InvalidAuth(), "form", "invalid_auth"),
+        (ClientResponseError(None, (), status=404), "abort", "not_wiser_gateway"),
+        (ClientResponseError(None, (), status=500), "form", "cannot_connect"),
+        (ConnectionTimeoutError(), "form", "connection_timeout"),
+        (InvalidUrlClientError("bad"), "form", "invalid_host"),
+        (RuntimeError("boom"), "form", "unknown"),
+    ]
+    for exc, expected_type, expected_val in cases:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_RECONFIGURE,
+                "entry_id": entry.entry_id,
+            },
+        )
+        with patch(
+            "custom_components.wiser_by_feller.config_flow.WiserByFellerAPI",
+            side_effect=exc,
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], user_input=USER_INPUT
+            )
+        if expected_type == "abort":
+            assert result["type"] is FlowResultType.ABORT
+            assert result["reason"] == expected_val
+        else:
+            assert result["type"] is FlowResultType.FORM
+            assert result["errors"] == {"base": expected_val}
+
+
+async def test_reauth_confirm_error_branches(
+    hass: HomeAssistant, mock_setup_entry
+) -> None:
+    """Cover every reauth_confirm exception branch."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": MOCK_HOST, "token": "old-token", "sn": MOCK_SN},
+        unique_id=MOCK_SN,
+    )
+    entry.add_to_hass(hass)
+
+    cases = [
+        (CannotConnect("not a directory"), "form", "invalid_import_user"),
+        (CannotConnect("no site info"), "form", "no_site_info"),
+        (InvalidAuth(), "form", "invalid_auth"),
+        (ClientResponseError(None, (), status=404), "abort", "not_wiser_gateway"),
+        (ClientResponseError(None, (), status=500), "form", "cannot_connect"),
+        (ConnectionTimeoutError(), "form", "connection_timeout"),
+        (InvalidUrlClientError("bad"), "form", "invalid_host"),
+        (RuntimeError("boom"), "form", "unknown"),
+    ]
+    for exc, expected_type, expected_val in cases:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_REAUTH,
+                "entry_id": entry.entry_id,
+            },
+            data=entry.data,
+        )
+        with patch(
+            "custom_components.wiser_by_feller.config_flow.WiserByFellerAPI",
+            side_effect=exc,
+        ):
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], user_input=USER_INPUT
+            )
+        if expected_type == "abort":
+            assert result["type"] is FlowResultType.ABORT
+            assert result["reason"] == expected_val
+        else:
+            assert result["type"] is FlowResultType.FORM
+            assert result["errors"] == {"base": expected_val}
+
+
+async def test_migrate_entry_v1_with_legacy_sensor(hass: HomeAssistant) -> None:
+    """v1 -> v2 migration selects 'sensor' when legacy rain/hail/window exist."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": MOCK_HOST, "token": MOCK_TOKEN, "sn": MOCK_SN},
+        version=1,
+    )
+    entry.add_to_hass(hass)
+    er.async_get(hass).async_get_or_create(
+        "sensor", DOMAIN, "dev1_2_rain", config_entry=entry
+    )
+
+    assert await async_migrate_entry(hass, entry) is True
+    assert entry.version == 2
+    assert entry.options[OPTIONS_BINARY_SENSOR_DOMAIN] == BINARY_SENSOR_DOMAIN_SENSOR
+
+
+async def test_migrate_entry_v1_clean_install_defaults_binary_sensor(
+    hass: HomeAssistant,
+) -> None:
+    """v1 -> v2 migration selects 'binary_sensor' when no legacy entities exist."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": MOCK_HOST, "token": MOCK_TOKEN, "sn": MOCK_SN},
+        version=1,
+    )
+    entry.add_to_hass(hass)
+
+    assert await async_migrate_entry(hass, entry) is True
+    assert entry.version == 2
+    assert entry.options[OPTIONS_BINARY_SENSOR_DOMAIN] == BINARY_SENSOR_DOMAIN_BINARY
+
+
+async def test_options_flow_binary_sensor_domain_saves(
+    hass: HomeAssistant, mock_wiser_api, mock_setup_entry
+) -> None:
+    """Options flow allows switching binary_sensor_domain and persists it."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": MOCK_HOST, "token": MOCK_TOKEN, "sn": MOCK_SN},
+        unique_id=MOCK_SN,
+        version=2,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "allow_missing_gateway_data": False,
+            OPTIONS_BINARY_SENSOR_DOMAIN: BINARY_SENSOR_DOMAIN_SENSOR,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[OPTIONS_BINARY_SENSOR_DOMAIN] == BINARY_SENSOR_DOMAIN_SENSOR
+
+
+async def test_import_user_default_and_claim_auth_error(
+    hass: HomeAssistant, mock_setup_entry
+) -> None:
+    """Cover stored custom import_user default and auth.claim AuthorizationFailed."""
+    assert _import_user_form_default("installer") == "installer"
+
+    mock_api = AsyncMock()
+    mock_api.async_get_info.return_value = MOCK_INFO
+    mock_api.async_get_site_info.return_value = MOCK_SITE
+    mock_auth = AsyncMock()
+    mock_auth.claim.side_effect = AuthorizationFailed("denied")
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with (
+        patch(
+            "custom_components.wiser_by_feller.config_flow.WiserByFellerAPI",
+            return_value=mock_api,
+        ),
+        patch(
+            "custom_components.wiser_by_feller.config_flow.Auth",
+            return_value=mock_auth,
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], user_input=USER_INPUT

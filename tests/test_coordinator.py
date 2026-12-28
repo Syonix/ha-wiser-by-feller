@@ -4,6 +4,7 @@ import asyncio
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from aiohttp import ClientResponseError
 from aiowiserbyfeller import (
     AuthorizationFailed,
     Button,
@@ -19,9 +20,11 @@ import aiowiserbyfeller.errors
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
+    HomeAssistantError,
     ServiceValidationError,
 )
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
     UpdateFailedUnreachable,
@@ -599,6 +602,170 @@ async def test_medium_diagnostics_strips_secrets_and_filters_standalone_jobs(
         "synced": True,
     }
     assert coordinator.net_state == {"mode": "sta"}
+
+
+async def test_find_button_in_progress_timeout_and_success(coordinator, mock_api):
+    """Cover find_button already-running error, timeout error, and dict/int result."""
+    mock_api.async_find_buttons = AsyncMock()
+    coordinator._managed_buttons = {5: MagicMock(device="d1", channel=2)}
+
+    # Already in progress.
+    fut = asyncio.get_running_loop().create_future()
+    coordinator._findme_button_future = fut
+    with pytest.raises(ServiceValidationError) as exc:
+        await coordinator.async_find_button()
+    assert exc.value.translation_key == "find_button_in_progress"
+    coordinator._findme_button_future = None
+
+    # Timeout.
+    with (
+        patch(
+            "custom_components.wiser_by_feller.coordinator.asyncio.wait_for",
+            AsyncMock(side_effect=asyncio.TimeoutError),
+        ),
+        pytest.raises(ServiceValidationError) as exc_to,
+    ):
+        await coordinator.async_find_button()
+    assert exc_to.value.translation_key == "find_button_timeout"
+
+    # Managed button int result.
+    with patch(
+        "custom_components.wiser_by_feller.coordinator.asyncio.wait_for",
+        AsyncMock(return_value=5),
+    ):
+        res = await coordinator.async_find_button()
+    assert res == {"button_id": 5, "device": "d1", "channel": 2}
+
+    # Unmanaged button dict result.
+    with patch(
+        "custom_components.wiser_by_feller.coordinator.asyncio.wait_for",
+        AsyncMock(return_value={"device": "d2", "channel": 1}),
+    ):
+        res = await coordinator.async_find_button()
+    assert res == {"button_id": None, "device": "d2", "channel": 1}
+
+
+async def test_real_websocket_session_lifecycle_no_network(hass, mock_api):
+    """Verify coordinator injects aiohttp session into real aiowiserbyfeller Websocket."""
+    session = async_get_clientsession(hass)
+    coord = WiserCoordinator(hass, mock_api, MOCK_HOST, MOCK_TOKEN, {}, session=session)
+    assert coord.ws_connected is False
+    assert coord._ws._session is session
+    await coord.ws_close()
+    assert session.closed is False
+
+
+async def test_coordinator_extra_coverage_paths(coordinator, mock_api):
+    """Cover remaining coordinator properties, WS helpers, and error handlers."""
+    # Combined states property + gateway_firmware_version error branch.
+    coordinator._load_states = None
+    coordinator._sensor_states = None
+    coordinator._hvac_states = None
+    assert coordinator.states is None
+
+    coordinator._load_states = {1: {"bri": 100}}
+    coordinator._sensor_states = {2: {"value": 10}}
+    coordinator._hvac_states = {3: {"on": True}}
+    assert set(coordinator.states) == {1, 2, 3}
+    assert coordinator.devices_info is None
+    assert coordinator.firmware_versions == {}
+
+    coordinator._gateway_info = {"sw": "bad.version"}
+    assert coordinator.gateway_firmware_version is None
+
+    # ws_init subscribes and initializes WS; ws_close cancels topology task.
+    coordinator.ws_init()
+    coordinator._ws.subscribe.assert_called_once_with(coordinator.ws_update_data)
+    coordinator._ws.init.assert_called_once()
+
+    pending = asyncio.create_task(asyncio.sleep(10))
+    coordinator._topology_refresh_task = pending
+    await coordinator.ws_close()
+    assert pending.cancelled()
+
+    # _async_cache_impulse_loads handles UnsuccessfulRequest.
+    dto_load = MagicMock(id=77, type="onoff", sub_type="dto", device="d1", channel=0)
+    coordinator._loads = {77: dto_load}
+    mock_api.async_get_device_config = AsyncMock(
+        side_effect=UnsuccessfulRequest("fail")
+    )
+    await coordinator._async_cache_impulse_loads()
+
+    # ws_update_data sensor merge, incomplete button, unsupported payload.
+    coordinator.ws_update_data({"sensor": {"id": 2, "temp": 20.5}})
+    assert coordinator.sensor_states[2] == {"id": 2, "value": 10, "temp": 20.5}
+    coordinator.ws_update_data({"button": {"id": 1, "cmd": {}}})
+    coordinator.ws_update_data({"unknown_key": 123})
+
+    # _async_load_firmware_versions + _async_update_devices_info success and errors.
+    coordinator._firmware_versions_loaded = False
+    mock_api.async_get_updater_installed = AsyncMock(
+        return_value=[{"FWID": "0x01", "version": "1.2.3"}]
+    )
+    mock_api.async_get_devices_info = AsyncMock(return_value={"count": 5})
+    await coordinator._async_load_firmware_versions()
+    await coordinator._async_update_devices_info()
+    assert coordinator.firmware_versions == {"0x01": "1.2.3"}
+    assert coordinator.devices_info == {"count": 5}
+
+    mock_api.async_get_updater_installed = AsyncMock(
+        side_effect=UnsuccessfulRequest("err")
+    )
+    mock_api.async_get_devices_info = AsyncMock(side_effect=UnsuccessfulRequest("err"))
+    await coordinator._async_load_firmware_versions()
+    await coordinator._async_update_devices_info()
+
+    # _async_update_medium_diagnostics handles all request errors gracefully.
+    coordinator._group_ctrls = None
+    coordinator._all_buttons_summary = None
+    for name in (
+        "async_get_group_ctrls",
+        "async_get_buttons",
+        "async_get_time_now",
+        "async_get_time_ntp_config",
+        "async_get_net_state",
+    ):
+        setattr(mock_api, name, AsyncMock(side_effect=UnsuccessfulRequest("down")))
+    await coordinator._async_update_medium_diagnostics()
+    assert coordinator.group_ctrls == []
+
+    # Optional feature error paths & cover protection non-404 errors.
+    mock_api.async_get_time_gps_config = AsyncMock(
+        side_effect=ClientResponseError(MagicMock(), (), status=500)
+    )
+    mock_api.async_get_westgroups = AsyncMock(
+        side_effect=ClientResponseError(MagicMock(), (), status=500)
+    )
+    mock_api.async_get_schedulers = AsyncMock(side_effect=UnsuccessfulRequest("x"))
+    mock_api.async_get_timers = AsyncMock(side_effect=UnsuccessfulRequest("x"))
+    mock_api.async_get_system_conditions = AsyncMock(
+        side_effect=UnsuccessfulRequest("x")
+    )
+    mock_api.async_get_scripts = AsyncMock(side_effect=UnsuccessfulRequest("x"))
+    coordinator._future_caps_loaded = False
+    await coordinator._async_update_optional_features()
+
+    mock_api.async_set_load_protection = AsyncMock(
+        side_effect=ClientResponseError(MagicMock(), (), status=500)
+    )
+    with pytest.raises(ServiceValidationError) as exc1:
+        await coordinator.async_set_cover_protection(1, "up", 10)
+    assert exc1.value.translation_key == "cover_protection_failed"
+
+    mock_api.async_set_load_protection = AsyncMock(
+        side_effect=UnsuccessfulRequest("nope")
+    )
+    with pytest.raises(ServiceValidationError) as exc2:
+        await coordinator.async_set_cover_protection(1, "up", 10)
+    assert exc2.value.translation_key == "cover_protection_failed"
+
+    # Scheduler / timer patch error paths raise HomeAssistantError.
+    mock_api.async_patch_scheduler = AsyncMock(side_effect=UnsuccessfulRequest("no"))
+    with pytest.raises(HomeAssistantError):
+        await coordinator.async_set_scheduler_enabled(1, True)
+    mock_api.async_patch_timer = AsyncMock(side_effect=UnsuccessfulRequest("no"))
+    with pytest.raises(HomeAssistantError):
+        await coordinator.async_set_timer_enabled(1, False)
 
 
 # ── resolve_managed_button_fields ─────────────────────────────────────────────

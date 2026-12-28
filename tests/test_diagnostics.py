@@ -7,6 +7,7 @@ from homeassistant.components.diagnostics import REDACTED
 from custom_components.wiser_by_feller.const import DOMAIN
 from custom_components.wiser_by_feller.diagnostics import (
     TO_REDACT,
+    _is_gateway_device,
     async_get_config_entry_diagnostics,
     async_get_device_diagnostics,
 )
@@ -348,3 +349,15 @@ def test_to_redact_includes_expanded_pii_fields():
         "wifi_password",
     ):
         assert field in TO_REDACT
+
+
+def test_is_gateway_device_handles_missing_gateway_metadata():
+    """_is_gateway_device returns False cleanly when gateway/config_entry absent."""
+    coord = MagicMock()
+    coord.gateway_device_id = None
+    coord.gateway = None
+    coord.config_entry = None
+    device = MagicMock()
+    device.id = "other"
+    device.identifiers = {(DOMAIN, "other")}
+    assert _is_gateway_device(coord, device) is False

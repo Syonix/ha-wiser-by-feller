@@ -70,10 +70,12 @@
     "step": {
       "init": {
         "data": {
-          "allow_missing_gateway_data": "Allow missing µGateway data"
+          "allow_missing_gateway_data": "Allow missing µGateway data",
+          "binary_sensor_domain": "Rain, hail & window sensor platform"
         },
         "data_description": {
-          "allow_missing_gateway_data": "By default, the setup fails if fields like `fw_version` or `serial_nr` are missing for devices in the API response. Enable this option for debug purposes to disable the check. WARNING: Use with caution, this can affect entity IDs and functionality!"
+          "allow_missing_gateway_data": "By default, the setup fails if fields like `fw_version` or `serial_nr` are missing for devices in the API response. Enable this option for debug purposes to disable the check. WARNING: Use with caution, this can affect entity IDs and functionality!",
+          "binary_sensor_domain": "Choose whether rain, hail, and window sensors are created as binary_sensor entities (recommended for new installs) or kept under sensor (legacy compatibility for upgraded installations)."
         }
       }
     }
@@ -258,6 +260,20 @@
       },
       "west_group": {
         "name": "Weather protection group {id}"
+      },
+      "rain": {
+        "name": "Rain",
+        "state": {
+          "on": "Rain detected",
+          "off": "No rain"
+        }
+      },
+      "hail": {
+        "name": "Hail",
+        "state": {
+          "on": "Hail detected",
+          "off": "No hail"
+        }
       }
     },
     "event": {
@@ -289,6 +305,12 @@
       "options": {
         "0": "Primary (up / plus half of a rocker)",
         "1": "Secondary (down / minus half of a rocker)"
+      }
+    },
+    "binary_sensor_domain": {
+      "options": {
+        "binary_sensor": "Binary sensor (recommended)",
+        "sensor": "Sensor (legacy)"
       }
     }
   },

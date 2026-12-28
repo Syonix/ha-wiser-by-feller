@@ -1,6 +1,6 @@
 """Tests for sensor platform entities."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 import importlib
 import logging
 from unittest.mock import MagicMock, patch
@@ -33,7 +33,12 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 
 from custom_components.wiser_by_feller import const as const_mod
-from custom_components.wiser_by_feller.const import DOMAIN
+from custom_components.wiser_by_feller.const import (
+    BINARY_SENSOR_DOMAIN_BINARY,
+    BINARY_SENSOR_DOMAIN_SENSOR,
+    DOMAIN,
+    OPTIONS_BINARY_SENSOR_DOMAIN,
+)
 from custom_components.wiser_by_feller.coordinator import WiserCoordinator
 from custom_components.wiser_by_feller.sensor import (
     GW_DEVICE_INFO_SENSORS,
@@ -42,6 +47,7 @@ from custom_components.wiser_by_feller.sensor import (
     WiserCo2SensorEntity,
     WiserDeviceLastSeenEntity,
     WiserDevicesInfoEntity,
+    WiserFirmwareDeploymentEntity,
     WiserHailSensorEntity,
     WiserHumiditySensorEntity,
     WiserHvacValveLevelEntity,
@@ -834,3 +840,126 @@ def test_clock_drift_and_ntp_synced_sensors():
 
     coord.ntp_config = {"interval": 6, "urls": [], "synced": False}
     assert ntp.native_value == "unsynced"
+
+
+async def test_rain_hail_window_soft_migration_domain_gating(
+    hass, mock_config_entry, mock_coordinator
+):
+    """Rain/hail/window register under binary_sensor by default, or sensor if legacy."""
+    device = _make_device()
+    rain = _make_sensor(Rain, sensor_id=1, device_id=device.id, channel=1)
+    rain.value_rain = True
+    hail = _make_sensor(Hail, sensor_id=2, device_id=device.id, channel=2)
+    hail.value_hail = False
+    window = _make_sensor(Window, sensor_id=3, device_id=device.id, channel=3)
+    window.value_window = True
+
+    mock_coordinator.sensors = {1: rain, 2: hail, 3: window}
+    mock_coordinator.devices = {device.id: device}
+    mock_coordinator.sensor_states = {}
+    mock_coordinator.device_faults = None
+
+    # Default (binary_sensor) mode.
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={OPTIONS_BINARY_SENSOR_DOMAIN: BINARY_SENSOR_DOMAIN_BINARY},
+    )
+    with (
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert len(hass.states.async_entity_ids("binary_sensor")) == 3
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Legacy (sensor) mode.
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={OPTIONS_BINARY_SENSOR_DOMAIN: BINARY_SENSOR_DOMAIN_SENSOR},
+    )
+    with (
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    ent_reg = er.async_get(hass)
+    assert ent_reg.async_get_entity_id("sensor", DOMAIN, f"{device.id}_1_rain")
+    assert ent_reg.async_get_entity_id("sensor", DOMAIN, f"{device.id}_2_hail")
+    assert ent_reg.async_get_entity_id("sensor", DOMAIN, f"{device.id}_3_window")
+
+
+def test_wind_speed_float_precision():
+    """Wind speed sensor returns float m/s with display precision 1."""
+    coord = _make_coordinator()
+    sensor = _make_sensor(Wind)
+    sensor.value_wind_speed = 4.6
+    entity = WiserWindSpeedSensorEntity(coord, _make_device(), None, sensor)
+    assert entity.native_value == 4.6
+    assert entity.suggested_display_precision == 1
+
+
+def test_last_reboot_hysteresis_and_extra_sensor_updates(hass):
+    """Cover last_reboot hysteresis, invalid state, and sensor coordinator updates."""
+    coord = _make_coordinator()
+    entity = WiserLastRebootEntity(coord)
+    entity.hass = hass
+    entity.entity_id = "sensor.test_last_reboot"
+
+    coord.system_health["uptime"] = 3600
+    initial = entity.native_value
+    assert isinstance(initial, datetime)
+    hass.states.async_set(entity.entity_id, initial.replace(tzinfo=UTC).isoformat())
+    # Within 120s threshold -> keeps previous timestamp.
+    coord.system_health["uptime"] = 3610
+    assert entity.native_value == initial
+
+    # Invalid stored state string -> recomputes cleanly.
+    hass.states.async_set(entity.entity_id, "not-a-timestamp")
+    assert isinstance(entity.native_value, datetime)
+
+    # Deployment entity idle + deploying attrs.
+    deployment = MagicMock()
+    deployment.data = None
+    dep_ent = WiserFirmwareDeploymentEntity(coord, deployment)
+    assert dep_ent.native_value == "idle"
+    assert dep_ent.extra_state_attributes is None
+
+    deployment.data = MagicMock(
+        started="2026-12-28T10:00:00Z",
+        estimated_end="2026-12-28T10:15:00Z",
+        estimated_minutes=15,
+        firmware="6.0.51",
+    )
+    assert dep_ent.native_value == "deploying"
+    assert dep_ent.extra_state_attributes["firmware"] == "6.0.51"
+
+    # Coordinator update callbacks on health and devices/info entities.
+    health_ent = WiserSystemHealthEntity(
+        coord, next(d for d in GW_SENSORS if d.key == "flash_free")
+    )
+    health_ent.async_write_ha_state = MagicMock()
+    coord.system_health = {"flash_free": 999}
+    health_ent._handle_coordinator_update()
+    assert health_ent.native_value == 999
+
+    info_ent = WiserDevicesInfoEntity(
+        coord, next(d for d in GW_DEVICE_INFO_SENSORS if d.key == "devices_count")
+    )
+    info_ent.async_write_ha_state = MagicMock()
+    coord.devices_info = {"count": 42}
+    info_ent._handle_coordinator_update()
+    assert info_ent.native_value == 42

@@ -21,16 +21,24 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .const import (
+    BINARY_SENSOR_DOMAIN_BINARY,
+    BINARY_SENSOR_DOMAIN_SENSOR,
     CONF_IMPORTUSER,
     DEFAULT_API_USER,
     DEFAULT_IMPORT_USER,
     DOMAIN,
     IMPORT_USER_UNKNOWN,
     OPTIONS_ALLOW_MISSING_GATEWAY_DATA,
+    OPTIONS_BINARY_SENSOR_DOMAIN,
 )
 from .exceptions import CannotConnect, InvalidAuth
 from .validation import vol
@@ -52,6 +60,15 @@ def _import_user_form_default(stored: str | None) -> str:
 OPTIONS_SCHEMA = vol.Schema(
     {
         vol.Required(OPTIONS_ALLOW_MISSING_GATEWAY_DATA, default=False): bool,
+        vol.Required(
+            OPTIONS_BINARY_SENSOR_DOMAIN, default=BINARY_SENSOR_DOMAIN_BINARY
+        ): SelectSelector(
+            SelectSelectorConfig(
+                options=[BINARY_SENSOR_DOMAIN_BINARY, BINARY_SENSOR_DOMAIN_SENSOR],
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key="binary_sensor_domain",
+            )
+        ),
     }
 )
 
@@ -59,7 +76,7 @@ OPTIONS_SCHEMA = vol.Schema(
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Wiser by Feller."""
 
-    VERSION = 1
+    VERSION = 2
     MINOR_VERSION = 1
 
     _reauth_entry: ConfigEntry

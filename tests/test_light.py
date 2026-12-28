@@ -329,6 +329,78 @@ def test_dim_exposes_dali_flags():
     assert entity.extra_state_attributes == {"flags": {"over_temp": True}}
 
 
+async def test_dim_tw_and_rgbw_full_turn_on_off_branches():
+    """Cover bri+ct, bri-only, rgbw+bri, rgbw bri-only, and turn_off on TW/RGBW."""
+    tw_load = _make_load(DaliTw, raw_state={"bri": 0, "ct": 3000})
+    tw = WiserDimTwEntity(_make_coordinator(), tw_load, _make_device(), None)
+    await tw.async_turn_on(**{ATTR_BRIGHTNESS: 128, ATTR_COLOR_TEMP_KELVIN: 4000})
+    assert tw_load.raw_state["ct"] == 4000
+    assert tw_load.raw_state["bri"] == brightness_to_wiser(128)
+    await tw.async_turn_on(**{ATTR_BRIGHTNESS: 64})
+    assert tw_load.raw_state["bri"] == brightness_to_wiser(64)
+    assert tw.is_on is True
+    await tw.async_turn_off()
+    assert tw.is_on is False
+
+    rgbw_load = _make_load(
+        DaliRgbw, raw_state={"bri": 0, "red": 0, "green": 0, "blue": 0, "white": 0}
+    )
+    rgbw = WiserDimRgbwEntity(_make_coordinator(), rgbw_load, _make_device(), None)
+    await rgbw.async_turn_on(
+        **{ATTR_BRIGHTNESS: 128, ATTR_RGBW_COLOR: (10, 20, 30, 40)}
+    )
+    assert rgbw.rgbw_color == (10, 20, 30, 40)
+    await rgbw.async_turn_on(**{ATTR_BRIGHTNESS: 64})
+    assert rgbw_load.raw_state["bri"] == brightness_to_wiser(64)
+    assert rgbw.is_on is True
+    await rgbw.async_turn_off()
+    assert rgbw.is_on is False
+
+
+async def test_light_setup_creates_all_light_types(
+    hass, mock_config_entry, mock_coordinator
+):
+    """Setup registers OnOff, Dim, DaliTw, and DaliRgbw light entities."""
+    onoff = _make_load(OnOff, kind=KIND_LIGHT, raw_state={"bri": 0})
+    onoff.id = 1
+    dim = _make_load(Dim, kind=KIND_LIGHT, raw_state={"bri": 5000})
+    dim.id = 2
+    tw = _make_load(DaliTw, kind=KIND_LIGHT, raw_state={"bri": 5000, "ct": 3000})
+    tw.id = 3
+    rgbw = _make_load(
+        DaliRgbw,
+        kind=KIND_LIGHT,
+        raw_state={"bri": 5000, "red": 1, "green": 2, "blue": 3, "white": 4},
+    )
+    rgbw.id = 4
+
+    device = _make_device()
+    mock_coordinator.loads = {1: onoff, 2: dim, 3: tw, 4: rgbw}
+    mock_coordinator.load_states = {
+        1: {"bri": 0},
+        2: {"bri": 5000},
+        3: {"bri": 5000, "ct": 3000},
+        4: {"bri": 5000, "red": 1, "green": 2, "blue": 3, "white": 4},
+    }
+    mock_coordinator.devices = {device.id: device}
+    mock_coordinator.rooms = {}
+    mock_coordinator.async_is_onoff_impulse_load = AsyncMock(return_value=False)
+
+    mock_config_entry.add_to_hass(hass)
+    with (
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert len(hass.states.async_entity_ids("light")) == 4
+
+
 # ── impulse load excluded from light platform ─────────────────────────────────
 
 
