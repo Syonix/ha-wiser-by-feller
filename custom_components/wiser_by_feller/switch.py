@@ -143,14 +143,16 @@ class WiserOnOffSwitchEntity(WiserEntity, SwitchEntity):
         await self._load.async_switch_on()
 
         # Prevent state showing as on - off - on due to slightly delayed websocket update
-        self._load.raw_state["bri"] = 100
+        if self._load.raw_state is not None:
+            self._load.raw_state["bri"] = 10000
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off device load."""
         await self._load.async_switch_off()
 
         # Prevent state showing as off - on - off due to slightly delayed websocket update
-        self._load.raw_state["bri"] = 0
+        if self._load.raw_state is not None:
+            self._load.raw_state["bri"] = 0
 
 
 class WiserSystemFlag(CoordinatorEntity["WiserCoordinator"], SwitchEntity):

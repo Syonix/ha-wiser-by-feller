@@ -122,6 +122,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         self._hvac_group_operations: dict[int, str] | None = None
         self._findme_button_future: asyncio.Future | None = None
         self._ws = Websocket(host, token, _LOGGER)
+        self._ws_initialized = False
         self._ws_was_idle = False
 
     @property
@@ -717,19 +718,20 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
 
             _LOGGER.debug("Successfully updated data from µGateway.")
 
-            # Reconnect WebSocket if it has died
-            if self._ws.is_idle():
-                if not self._ws_was_idle:
-                    _LOGGER.warning(
-                        "WebSocket connection to µGateway is idle/disconnected. Reconnecting..."
-                    )
-                    self._ws_was_idle = True
-                await self.ws_close()
-                self._ws.reset_error_count()
-                self._ws.init()
-            elif self._ws_was_idle:
-                _LOGGER.info("WebSocket connection to µGateway re-established.")
-                self._ws_was_idle = False
+            # Reconnect WebSocket if it has died (only after ws_init() ran)
+            if self._ws_initialized:
+                if self._ws.is_idle():
+                    if not self._ws_was_idle:
+                        _LOGGER.warning(
+                            "WebSocket connection to µGateway is idle/disconnected. Reconnecting..."
+                        )
+                        self._ws_was_idle = True
+                    await self.ws_close()
+                    self._ws.reset_error_count()
+                    self._ws.init()
+                elif self._ws_was_idle:
+                    _LOGGER.info("WebSocket connection to µGateway re-established.")
+                    self._ws_was_idle = False
 
         except asyncio.TimeoutError as err:
             raise UpdateFailedUnreachable(
@@ -762,6 +764,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
 
     def ws_init(self) -> None:
         """Set up websocket with µGateway to receive load updates."""
+        self._ws_initialized = True
         self._ws.subscribe(self.ws_update_data)
         self._ws.init()
         # WebSocket reconnection is handled in _async_update_data()

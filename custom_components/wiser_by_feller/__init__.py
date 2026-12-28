@@ -672,11 +672,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     wiser_coordinator = WiserCoordinator(
         hass, api, entry.data["host"], entry.data["token"], entry.options
     )
-    wiser_coordinator.ws_init()
 
     entry.runtime_data = wiser_coordinator
 
     await wiser_coordinator.async_config_entry_first_refresh()
+    wiser_coordinator.ws_init()
     await async_setup_gateway(hass, entry, wiser_coordinator)
     await async_setup_firmware_deployment(hass, entry, wiser_coordinator)
     await async_remove_stale_devices(hass, entry, wiser_coordinator)

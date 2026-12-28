@@ -1,15 +1,19 @@
 """Tests for cover platform entities."""
 
-from unittest.mock import AsyncMock, MagicMock
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
 
-from aiowiserbyfeller import Motor
+from aiohttp import ClientError
+from aiowiserbyfeller import Motor, UnsuccessfulRequest
 from aiowiserbyfeller.const import KIND_AWNING, KIND_VENETIAN_BLINDS
 from homeassistant.components.cover import (
     CoverDeviceClass,
     CoverEntityFeature,
     CoverServiceArgument,
 )
+import pytest
 
+from custom_components.wiser_by_feller import cover as cover_mod
 from custom_components.wiser_by_feller.coordinator import WiserCoordinator
 from custom_components.wiser_by_feller.cover import (
     WiserCoverEntity,
@@ -333,3 +337,121 @@ def test_tiltable_not_closed_when_only_position_zero():
     )
     entity = WiserTiltableCoverEntity(_make_coordinator(), load, _make_device(), None)
     assert entity.is_closed is False
+
+
+# ── tracking task lifecycle & guards ──────────────────────────────────────────
+
+
+def test_cover_moving_properties_handle_none_state():
+    """is_moving/is_opening/is_closing return False when load.state is None."""
+    load = _make_motor(sub_type="relay")
+    load.state = None
+    entity = WiserRelayEntity(_make_coordinator(), load, _make_device(), None)
+    assert entity.is_moving is False
+    assert entity.is_opening is False
+    assert entity.is_closing is False
+
+
+async def test_stop_cover_cancels_tracking_task():
+    """async_stop_cover cancels any active tracking task before stopping."""
+    load = _make_motor(state={"level": 5000, "moving": "up"})
+    entity = WiserCoverEntity(_make_coordinator(), load, _make_device(), None)
+    entity.start_tracking()
+    task = entity._tracking_task
+    assert task is not None and not task.done()
+
+    await entity.async_stop_cover()
+
+    assert task.cancelled()
+    assert entity._tracking_task is None
+    load.async_stop.assert_awaited_once()
+
+
+async def test_stop_cover_tilt_cancels_tracking_task():
+    """async_stop_cover_tilt cancels any active tracking task."""
+    load = _make_motor(
+        kind=KIND_VENETIAN_BLINDS, state={"level": 5000, "tilt": 5, "moving": "up"}
+    )
+    entity = WiserTiltableCoverEntity(_make_coordinator(), load, _make_device(), None)
+    entity.start_tracking()
+    task = entity._tracking_task
+    assert task is not None and not task.done()
+
+    await entity.async_stop_cover_tilt()
+
+    assert task.cancelled()
+    assert entity._tracking_task is None
+    load.async_stop.assert_awaited_once()
+
+
+async def test_will_remove_from_hass_cancels_tracking_task():
+    """async_will_remove_from_hass cancels any active tracking task."""
+    load = _make_motor(sub_type="relay", state={"level": 5000, "moving": "up"})
+    entity = WiserRelayEntity(_make_coordinator(), load, _make_device(), None)
+    entity.start_tracking()
+    task = entity._tracking_task
+    assert task is not None and not task.done()
+
+    await entity.async_will_remove_from_hass()
+
+    assert task.cancelled()
+    assert entity._tracking_task is None
+
+
+@pytest.mark.parametrize(
+    "error",
+    [UnsuccessfulRequest("boom"), ClientError("conn"), TimeoutError("timeout")],
+)
+async def test_tracking_loop_stops_on_request_error(error):
+    """Tracking loop stops cleanly on transient/request errors."""
+    load = _make_motor(sub_type="relay", state={"level": 5000, "moving": "up"})
+    load.async_refresh_state = AsyncMock(side_effect=error)
+    entity = WiserRelayEntity(_make_coordinator(), load, _make_device(), None)
+
+    with patch.object(cover_mod.asyncio, "sleep", AsyncMock()):
+        entity.start_tracking()
+        task = entity._tracking_task
+        assert task is not None
+        await task
+
+    assert entity._tracking_task is None
+    assert entity._is_tracking is False
+    load.async_refresh_state.assert_awaited_once()
+
+
+async def test_tracking_loop_stops_after_max_duration():
+    """Tracking loop terminates once TRACKING_MAX_DURATION iterations complete."""
+    load = _make_motor(sub_type="relay", state={"level": 5000, "moving": "up"})
+    load.async_refresh_state = AsyncMock()
+    entity = WiserRelayEntity(_make_coordinator(), load, _make_device(), None)
+
+    with (
+        patch.object(cover_mod, "TRACKING_POLL_INTERVAL", 1),
+        patch.object(cover_mod, "TRACKING_MAX_DURATION", 3),
+        patch.object(cover_mod.asyncio, "sleep", AsyncMock()),
+    ):
+        entity.start_tracking()
+        task = entity._tracking_task
+        assert task is not None
+        await task
+
+    assert entity._tracking_task is None
+    assert entity._is_tracking is False
+    assert load.async_refresh_state.await_count == 3
+
+
+async def test_tracking_loop_does_not_clobber_replacement_task():
+    """Cancelling an old tracking task must not clear the newly started task."""
+    load = _make_motor(sub_type="relay", state={"level": 5000, "moving": "up"})
+    entity = WiserRelayEntity(_make_coordinator(), load, _make_device(), None)
+    entity.start_tracking()
+    first = entity._tracking_task
+    entity.start_tracking()
+    second = entity._tracking_task
+    assert first is not None and second is not None and first is not second
+
+    with pytest.raises(asyncio.CancelledError):
+        await first
+
+    assert entity._tracking_task is second
+    await entity.stop_tracking()

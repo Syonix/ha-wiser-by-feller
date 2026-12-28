@@ -6,7 +6,8 @@ import asyncio
 import contextlib
 import logging
 
-from aiowiserbyfeller import Device, Load, Motor
+from aiohttp import ClientError
+from aiowiserbyfeller import Device, Load, Motor, UnsuccessfulRequest
 from aiowiserbyfeller.const import KIND_AWNING, KIND_VENETIAN_BLINDS
 from homeassistant.components.cover import (
     CoverDeviceClass,
@@ -29,6 +30,8 @@ from .util import (
 
 PARALLEL_UPDATES = 0
 _LOGGER = logging.getLogger(__name__)
+TRACKING_POLL_INTERVAL = 1
+TRACKING_MAX_DURATION = 120
 
 # CoverServiceArgument exists since HA 2026.11; the ATTR_* constants are
 # deprecated since 2026.12.
@@ -98,6 +101,12 @@ class WiserRelayEntity(WiserEntity, CoverEntity):
             CoverDeviceClass.AWNING if self._is_awning else CoverDeviceClass.SHADE
         )
         self._tracking_task: asyncio.Task[None] | None = None
+        self._is_tracking = False
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Cancel any active tracking task when the entity is removed."""
+        await self.stop_tracking()
+        await super().async_will_remove_from_hass()
 
     @property
     def is_closed(self) -> bool | None:
@@ -134,6 +143,7 @@ class WiserRelayEntity(WiserEntity, CoverEntity):
 
     async def async_stop_cover(self, **kwargs):
         """Stop the cover."""
+        await self.stop_tracking()
         await self._load.async_stop()
 
     async def async_open_cover(self, **kwargs):
@@ -165,21 +175,43 @@ class WiserRelayEntity(WiserEntity, CoverEntity):
     async def _track_movement_loop(self) -> None:
         """Keep updating load state while the cover is moving."""
         self._is_tracking = True
+        max_iterations = max(1, int(TRACKING_MAX_DURATION / TRACKING_POLL_INTERVAL))
         try:
-            while True:
-                await asyncio.sleep(1)
-                _LOGGER.debug("Load #%s: Checking current position", self._load.id)
-                await self._load.async_refresh_state()
-                if not self.is_moving:
-                    return
-        except asyncio.CancelledError as e:
+            async with asyncio.timeout(TRACKING_MAX_DURATION):
+                for _ in range(max_iterations):
+                    await asyncio.sleep(TRACKING_POLL_INTERVAL)
+                    _LOGGER.debug("Load #%s: Checking current position", self._load.id)
+                    await self._load.async_refresh_state()
+                    if not self.is_moving:
+                        return
+            _LOGGER.debug(
+                "Load #%s: Tracking task reached maximum duration (%ss)",
+                self._load.id,
+                TRACKING_MAX_DURATION,
+            )
+        except TimeoutError:
+            _LOGGER.debug(
+                "Load #%s: Tracking task timed out after %ss",
+                self._load.id,
+                TRACKING_MAX_DURATION,
+            )
+        except (ClientError, UnsuccessfulRequest) as err:
+            _LOGGER.warning(
+                "Load #%s: Stopping tracking task after request error: %s",
+                self._load.id,
+                err,
+            )
+        except asyncio.CancelledError as err:
             _LOGGER.debug(
                 "Load #%s: Checking current position: Tracking task cancelled: %s",
                 self._load.id,
-                e,
+                err,
             )
+            raise
         finally:
             self._is_tracking = False
+            if self._tracking_task is asyncio.current_task():
+                self._tracking_task = None
             _LOGGER.debug("Load #%s: Tracking task stopped", self._load.id)
 
     async def stop_tracking(self) -> None:
@@ -237,6 +269,7 @@ class WiserCoverEntity(WiserRelayEntity, CoverEntity):
 
     async def async_stop_cover(self, **kwargs):
         """Stop the cover."""
+        await self.stop_tracking()
         await self._load.async_stop()
 
 
@@ -301,4 +334,5 @@ class WiserTiltableCoverEntity(WiserCoverEntity, CoverEntity):
 
     async def async_stop_cover_tilt(self, **kwargs):
         """Stop the cover."""
+        await self.stop_tracking()
         await self._load.async_stop()

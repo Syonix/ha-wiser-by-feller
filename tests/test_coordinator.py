@@ -887,8 +887,21 @@ async def test_unassign_scene_flag_not_assigned_raises(coordinator, mock_api):
     mock_api.async_update_job.assert_not_awaited()
 
 
+async def test_ws_not_reconnected_before_ws_init(coordinator, mock_api, caplog):
+    """_async_update_data must not start the WebSocket before ws_init() is called."""
+    coordinator._ws.is_idle.return_value = True
+
+    with caplog.at_level(logging.WARNING):
+        await coordinator._async_update_data()
+
+    coordinator._ws.init.assert_not_called()
+    assert coordinator._ws_was_idle is False
+    assert not [r for r in caplog.records if "idle" in r.message.lower()]
+
+
 async def test_ws_idle_logs_warning_once(coordinator, mock_api, caplog):
     """WebSocket idle triggers a warning only on the first detection, not every poll."""
+    coordinator._ws_initialized = True
     coordinator._ws.is_idle.return_value = True
 
     with caplog.at_level(logging.WARNING):
@@ -902,6 +915,7 @@ async def test_ws_idle_logs_warning_once(coordinator, mock_api, caplog):
 
 async def test_ws_idle_recovery_logs_info(coordinator, mock_api, caplog):
     """After being idle, a successful reconnect logs an info recovery message."""
+    coordinator._ws_initialized = True
     coordinator._ws_was_idle = True
     coordinator._ws.is_idle.return_value = False
 

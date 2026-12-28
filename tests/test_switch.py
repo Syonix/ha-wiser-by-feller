@@ -8,7 +8,10 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.wiser_by_feller.const import DOMAIN
 from custom_components.wiser_by_feller.coordinator import WiserCoordinator
-from custom_components.wiser_by_feller.switch import WiserSystemFlag
+from custom_components.wiser_by_feller.switch import (
+    WiserOnOffSwitchEntity,
+    WiserSystemFlag,
+)
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -354,3 +357,42 @@ async def test_switch_platform_removes_deleted_flag_dynamically(
     assert registry.async_get_entity_id("switch", DOMAIN, "20012161_flag_2") is None
     assert registry.async_get_entity_id("switch", DOMAIN, "20012161_flag_1")
     assert len(hass.states.async_entity_ids("switch")) == 1
+
+
+# ── WiserOnOffSwitchEntity optimistic state & None guard ──────────────────────
+
+
+async def test_onoff_switch_turn_on_sets_bri_10000():
+    """async_turn_on sets optimistic bri to 10000 (100% on Wiser's 0..10000 scale)."""
+    load = _make_onoff_load()
+    entity = WiserOnOffSwitchEntity(
+        _make_coordinator(), load, _make_switch_device(), None
+    )
+    await entity.async_turn_on()
+    load.async_switch_on.assert_called_once()
+    assert load.raw_state["bri"] == 10000
+
+
+async def test_onoff_switch_turn_off_sets_bri_0():
+    """async_turn_off sets optimistic bri to 0."""
+    load = _make_onoff_load()
+    load.raw_state = {"bri": 10000}
+    entity = WiserOnOffSwitchEntity(
+        _make_coordinator(), load, _make_switch_device(), None
+    )
+    await entity.async_turn_off()
+    load.async_switch_off.assert_called_once()
+    assert load.raw_state["bri"] == 0
+
+
+async def test_onoff_switch_turn_on_off_with_none_raw_state():
+    """Switch turn_on/turn_off do not crash when raw_state is None."""
+    load = _make_onoff_load()
+    load.raw_state = None
+    entity = WiserOnOffSwitchEntity(
+        _make_coordinator(), load, _make_switch_device(), None
+    )
+    await entity.async_turn_on()
+    await entity.async_turn_off()
+    load.async_switch_on.assert_called_once()
+    load.async_switch_off.assert_called_once()
