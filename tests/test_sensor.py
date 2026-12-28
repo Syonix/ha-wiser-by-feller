@@ -38,6 +38,7 @@ from custom_components.wiser_by_feller.coordinator import WiserCoordinator
 from custom_components.wiser_by_feller.sensor import (
     GW_DEVICE_INFO_SENSORS,
     GW_SENSORS,
+    WiserClockDriftEntity,
     WiserCo2SensorEntity,
     WiserDeviceLastSeenEntity,
     WiserDevicesInfoEntity,
@@ -46,6 +47,7 @@ from custom_components.wiser_by_feller.sensor import (
     WiserHvacValveLevelEntity,
     WiserIlluminanceSensorEntity,
     WiserLastRebootEntity,
+    WiserNtpSyncedEntity,
     WiserRainSensorEntity,
     WiserSystemHealthEntity,
     WiserTemperatureSensorEntity,
@@ -815,3 +817,20 @@ def test_sensor_metadata_extra_state_attributes():
         "displayed_name": "Roof Wind",
         "weather_station_sensor": True,
     }
+
+
+def test_clock_drift_and_ntp_synced_sensors():
+    """Clock drift and NTP sync sensors stay disabled by default."""
+    coord = _make_coordinator()
+    coord.clock_drift_seconds = 1.5
+    coord.ntp_config = {"interval": 6, "urls": ["pool.ntp.org"], "synced": True}
+
+    drift = WiserClockDriftEntity(coord)
+    ntp = WiserNtpSyncedEntity(coord)
+    assert drift.native_value == 1.5
+    assert drift.entity_registry_enabled_default is False
+    assert ntp.native_value == "synced"
+    assert ntp.entity_registry_enabled_default is False
+
+    coord.ntp_config = {"interval": 6, "urls": [], "synced": False}
+    assert ntp.native_value == "unsynced"

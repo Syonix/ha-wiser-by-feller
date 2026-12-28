@@ -2,13 +2,14 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from aiowiserbyfeller import HvacGroup, Load, OnOff
+from aiowiserbyfeller import HvacGroup, Job, Load, OnOff
 from aiowiserbyfeller.const import BUTTON_ON, EVENT_CLICK
 from aiowiserbyfeller.enum import BlinkPattern
 
 from custom_components.wiser_by_feller.button import (
     WiserClimatePingEntity,
     WiserImpulseEntity,
+    WiserJobTriggerEntity,
     WiserPingEntity,
 )
 from custom_components.wiser_by_feller.const import HA_BLUE
@@ -182,3 +183,18 @@ async def test_button_platform_creates_ping_entity_per_load(
 
     button_states = hass.states.async_entity_ids("button")
     assert len(button_states) >= 1
+
+
+async def test_job_trigger_button_triggers_job():
+    """WiserJobTriggerEntity calls job.async_trigger_all() on press."""
+    job = MagicMock(spec=Job)
+    job.id = 99
+    job.raw_data = {"id": 99, "name": "All Lights Off"}
+    job.async_trigger_all = AsyncMock()
+    coord = _make_coordinator()
+    entity = WiserJobTriggerEntity(coord, job)
+    await entity.async_press()
+
+    assert entity.unique_id == "20012161_job_99"
+    assert entity.name == "All Lights Off"
+    job.async_trigger_all.assert_awaited_once()

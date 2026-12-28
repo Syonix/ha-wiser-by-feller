@@ -281,6 +281,12 @@ async def async_setup_entry(
             for description in GW_DEVICE_INFO_SENSORS
         )
 
+    if coordinator.clock_drift_seconds is not None:
+        entities.append(WiserClockDriftEntity(coordinator))
+
+    if coordinator.ntp_config is not None:
+        entities.append(WiserNtpSyncedEntity(coordinator))
+
     entities.extend(
         WiserDeviceLastSeenEntity(coordinator, device)
         for device in coordinator.devices.values()
@@ -479,6 +485,53 @@ class WiserDeviceLastSeenEntity(CoordinatorEntity["WiserCoordinator"], SensorEnt
         device = (self.coordinator.devices or {}).get(self._device_id, self._device)
         val = device.raw_data.get("last_seen")
         return int(val) if val is not None else None
+
+
+class WiserClockDriftEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity):
+    """Diagnostic sensor reporting gateway vs Home Assistant clock drift in seconds."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.SECONDS
+    _attr_entity_registry_enabled_default = False
+    _attr_has_entity_name = True
+    _attr_translation_key = "clock_drift"
+
+    def __init__(self, coordinator: WiserCoordinator) -> None:
+        """Set up the clock drift sensor."""
+        super().__init__(coordinator)
+        serial = gateway_identifier(coordinator)
+        self._attr_unique_id = f"{slugify(serial, separator='_')}_clock_drift"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+
+    @property
+    def native_value(self) -> float | None:
+        """Return clock drift in seconds."""
+        return self.coordinator.clock_drift_seconds
+
+
+class WiserNtpSyncedEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity):
+    """Diagnostic sensor reporting whether NTP has synced the gateway clock."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+    _attr_has_entity_name = True
+    _attr_translation_key = "ntp_synced"
+
+    def __init__(self, coordinator: WiserCoordinator) -> None:
+        """Set up the NTP synced sensor."""
+        super().__init__(coordinator)
+        serial = gateway_identifier(coordinator)
+        self._attr_unique_id = f"{slugify(serial, separator='_')}_ntp_synced"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+
+    @property
+    def native_value(self) -> str | None:
+        """Return 'synced', 'unsynced', or None if unknown."""
+        ntp = self.coordinator.ntp_config
+        if ntp is None or ntp.get("synced") is None:
+            return None
+        return "synced" if ntp["synced"] else "unsynced"
 
 
 class WiserLastRebootEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity):

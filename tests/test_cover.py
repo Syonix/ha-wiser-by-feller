@@ -503,3 +503,20 @@ async def test_will_remove_from_hass_cancels_coalescing_task():
 
     assert entity._coalesce_task is None
     load.async_set_level.assert_not_awaited()
+
+
+def test_cover_exposes_protection_and_flags():
+    """Cover extra_state_attributes exposes motor protection and flags."""
+    load = _make_motor(
+        state={
+            "level": 0,
+            "moving": "stop",
+            "protection": {"rain": True},
+            "flags": {"locked": False},
+        }
+    )
+    entity = WiserCoverEntity(_make_coordinator(), load, _make_device(), None)
+    assert entity.extra_state_attributes == {
+        "protection": {"rain": True},
+        "flags": {"locked": False},
+    }

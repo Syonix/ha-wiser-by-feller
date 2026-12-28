@@ -5,18 +5,21 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from aiowiserbyfeller import Device, Hvac, HvacGroup, Load
+from aiowiserbyfeller import Device, Hvac, HvacGroup, Job, Load
 from aiowiserbyfeller.const import BUTTON_ON, EVENT_CLICK
 from aiowiserbyfeller.enum import BlinkPattern
 from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .climate import WiserHvacGroupDeviceEntity, resolve_room
-from .const import HA_BLUE
+from .const import DOMAIN, HA_BLUE
 from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity
+from .util import gateway_identifier
 
 PARALLEL_UPDATES = 0
 _LOGGER = logging.getLogger(__name__)
@@ -34,7 +37,7 @@ async def async_setup_entry(
     assert coordinator.load_states is not None
     assert coordinator.devices is not None
     assert coordinator.rooms is not None
-    entities: list[WiserEntity] = []
+    entities: list[ButtonEntity] = []
     for load in coordinator.loads.values():
         load.raw_state = coordinator.load_states[load.id]
         device = coordinator.devices[load.device]
@@ -69,6 +72,12 @@ async def async_setup_entry(
         entities.append(
             WiserClimatePingEntity(coordinator, group, thermostat, climate_room)
         )
+
+    entities.extend(
+        WiserJobTriggerEntity(coordinator, job)
+        for job in coordinator.standalone_jobs.values()
+        if job.id is not None
+    )
 
     if entities:
         async_add_entities(entities)
@@ -183,3 +192,25 @@ class WiserImpulseEntity(WiserEntity, ButtonEntity):
     async def async_press(self, **kwargs: Any) -> None:
         """Simulate a button press of the physical device."""
         await self._load.async_ctrl(BUTTON_ON, EVENT_CLICK)
+
+
+class WiserJobTriggerEntity(CoordinatorEntity["WiserCoordinator"], ButtonEntity):
+    """Button entity to trigger a standalone Wiser job (not exposed as a scene)."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "trigger_job"
+
+    def __init__(self, coordinator: WiserCoordinator, job: Job) -> None:
+        """Set up the standalone job trigger button."""
+        super().__init__(coordinator)
+        assert job.id is not None
+        self._job = job
+        gw_id = gateway_identifier(coordinator)
+        self._attr_unique_id = f"{gw_id}_job_{job.id}"
+        job_name = job.raw_data.get("name") if isinstance(job.raw_data, dict) else None
+        self._attr_name = str(job_name) if job_name else f"Job {job.id}"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, gw_id)})
+
+    async def async_press(self, **kwargs: Any) -> None:
+        """Trigger the standalone Wiser job."""
+        await self._job.async_trigger_all()  # type: ignore[no-untyped-call]

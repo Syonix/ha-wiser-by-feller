@@ -93,6 +93,9 @@
     "button": {
       "identify": {
         "name": "Identify"
+      },
+      "trigger_job": {
+        "name": "Trigger job"
       }
     },
     "sensor": {
@@ -184,6 +187,12 @@
       },
       "last_seen": {
         "name": "Last seen"
+      },
+      "clock_drift": {
+        "name": "Clock drift"
+      },
+      "ntp_synced": {
+        "name": "NTP sync"
       }
     },
     "update": {

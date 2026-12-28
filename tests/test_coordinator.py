@@ -562,6 +562,45 @@ async def test_async_is_onoff_impulse_load_caches_and_discards_config(
     mock_api.async_discard_device_config.assert_awaited_once_with("cfg-1")
 
 
+async def test_medium_diagnostics_strips_secrets_and_filters_standalone_jobs(
+    coordinator, mock_api
+):
+    """Medium diagnostics strip sensitive net_state keys and filter scene jobs."""
+    scene = MagicMock()
+    scene.job = 1
+    job_scene = MagicMock(id=1)
+    job_standalone = MagicMock(id=2)
+    coordinator._scenes = {1: scene}
+    coordinator._jobs = {1: job_scene, 2: job_standalone}
+    coordinator._managed_buttons = {10: MagicMock()}
+    coordinator._gateway_info = MOCK_GATEWAY_INFO
+
+    mock_api.async_get_group_ctrls = AsyncMock(return_value=[])
+    mock_api.async_get_buttons = AsyncMock(return_value=[MagicMock(), MagicMock()])
+    mock_api.async_get_time_now = AsyncMock(return_value={"utc": "2026-12-28T12:00:00"})
+    ntp_obj = MagicMock(interval=6, urls=["pool.ntp.org"], synced=True)
+    mock_api.async_get_time_ntp_config = AsyncMock(return_value=ntp_obj)
+    mock_api.async_get_net_state = AsyncMock(
+        return_value={"mode": "sta", "password": "secret", "psk": "hidden"}
+    )
+
+    await coordinator._async_update_medium_diagnostics()
+
+    assert list(coordinator.standalone_jobs) == [2]
+    assert coordinator.all_buttons_summary == {
+        "total": 2,
+        "managed": 1,
+        "unmanaged": 1,
+    }
+    assert coordinator.clock_drift_seconds is not None
+    assert coordinator.ntp_config == {
+        "interval": 6,
+        "urls": ["pool.ntp.org"],
+        "synced": True,
+    }
+    assert coordinator.net_state == {"mode": "sta"}
+
+
 # ── resolve_managed_button_fields ─────────────────────────────────────────────
 
 

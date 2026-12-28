@@ -144,6 +144,7 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
         self._pending: list[dict[str, Any]] = []
         self._deploying = False
         self._release_notes: str | None = None
+        self._updates_status: dict[str, Any] | None = None
         self._changelog: dict[tuple[str, str], str | None] = {}
         self._attr_release_url = CHANGELOG_URL
 
@@ -221,6 +222,24 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
             installed_by_id,
             any(fw["FWID"] in self._gateway_fw_ids for fw in self._pending),
         )
+
+        try:
+            status = await self.coordinator.api.async_get_updates_status()
+            if isinstance(status, dict):
+                self._updates_status = status
+        except REQUEST_ERRORS as err:
+            _LOGGER.debug("Unable to fetch updates status: %s", err)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose cloud update status metadata when available."""
+        if not self._updates_status:
+            return {}
+        attrs: dict[str, Any] = {}
+        for key in ("channel_summary", "installation_clearance"):
+            if key in self._updates_status:
+                attrs[key] = self._updates_status[key]
+        return attrs
 
     def _build_release_info(
         self, installed_by_id: dict[str, str], gateway_pending: bool

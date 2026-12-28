@@ -93,6 +93,9 @@
     "button": {
       "identify": {
         "name": "Identifizieren"
+      },
+      "trigger_job": {
+        "name": "Job auslösen"
       }
     },
     "sensor": {
@@ -184,6 +187,12 @@
       },
       "last_seen": {
         "name": "Zuletzt gesehen"
+      },
+      "clock_drift": {
+        "name": "Uhrzeitabweichung"
+      },
+      "ntp_synced": {
+        "name": "NTP-Synchronisierung"
       }
     },
     "update": {

@@ -332,5 +332,19 @@ async def test_device_diagnostics_redacts_serial_in_device_data(
 
 def test_to_redact_includes_expanded_pii_fields():
     """TO_REDACT includes expanded identity/network fields."""
-    for field in ("username", "import_user", "mac", "bssid", "ip", "title", "name"):
+    for field in (
+        "username",
+        "import_user",
+        "mac",
+        "bssid",
+        "ip",
+        "title",
+        "name",
+        "password",
+        "psk",
+        "secret",
+        "key",
+        "passphrase",
+        "wifi_password",
+    ):
         assert field in TO_REDACT

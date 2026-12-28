@@ -131,6 +131,14 @@ class WiserDimEntity(WiserEntity, LightEntity):
         bri = self._load.raw_state.get("bri")
         return wiser_to_brightness(bri) if bri is not None else None
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose DALI/dimmer flags when reported by the gateway."""
+        if self._load.raw_state is None:
+            return {}
+        flags = self._load.raw_state.get("flags")
+        return {"flags": flags} if flags is not None else {}
+
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on device load."""
         bri_kw = kwargs.get(ATTR_BRIGHTNESS)
@@ -186,6 +194,14 @@ class WiserDimTwEntity(WiserEntity, LightEntity):
             return None
         ct = self._load.raw_state.get("ct")
         return int(ct) if ct is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose DALI flags when reported by the gateway."""
+        if self._load.raw_state is None:
+            return {}
+        flags = self._load.raw_state.get("flags")
+        return {"flags": flags} if flags is not None else {}
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on device load with optional brightness and color temperature."""
@@ -258,6 +274,14 @@ class WiserDimRgbwEntity(WiserEntity, LightEntity):
         if r is None or g is None or b is None or w is None:
             return None
         return (r, g, b, w)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose DALI flags when reported by the gateway."""
+        if self._load.raw_state is None:
+            return {}
+        flags = self._load.raw_state.get("flags")
+        return {"flags": flags} if flags is not None else {}
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on device load with optional brightness and RGBW color."""

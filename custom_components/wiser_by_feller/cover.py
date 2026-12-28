@@ -142,6 +142,19 @@ class WiserRelayEntity(WiserEntity, CoverEntity):
         closing_direction = "up" if self._is_awning else "down"
         return self._load.state.get("moving") == closing_direction
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose motor protection and flags when reported by the gateway."""
+        state = self._load.state
+        if not isinstance(state, dict):
+            return {}
+        attrs: dict[str, Any] = {}
+        for key in ("protection", "flags"):
+            val = state.get(key)
+            if val is not None:
+                attrs[key] = val
+        return attrs
+
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop the cover."""
         await self.stop_tracking()
