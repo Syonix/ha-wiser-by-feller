@@ -463,7 +463,10 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
             self._findme_button_future is not None
             and not self._findme_button_future.done()
         ):
-            raise ServiceValidationError("Find button operation already in progress")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="find_button_in_progress",
+            )
 
         loop = asyncio.get_running_loop()
         future = loop.create_future()
@@ -479,7 +482,8 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
             result = await asyncio.wait_for(future, timeout=120)
         except asyncio.TimeoutError as err:
             raise ServiceValidationError(
-                "No button was pressed within 2 minutes. Find-me mode cancelled."
+                translation_domain=DOMAIN,
+                translation_key="find_button_timeout",
             ) from err
         finally:
             self._findme_button_future = None

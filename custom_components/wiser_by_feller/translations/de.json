@@ -384,6 +384,15 @@
     },
     "hvac_operation_failed": {
       "message": "Der Heiz-/Kühlbetrieb konnte nicht geändert werden: {error}"
+    },
+    "button_led_failed": {
+      "message": "Tasten-LED-Überschreibung konnte nicht gesteuert werden: {error}"
+    },
+    "find_button_in_progress": {
+      "message": "Der Vorgang \"Taste finden\" läuft bereits."
+    },
+    "find_button_timeout": {
+      "message": "Innerhalb von 2 Minuten wurde keine Taste gedrückt. Der Suchmodus wurde abgebrochen."
     }
   },
   "services": {

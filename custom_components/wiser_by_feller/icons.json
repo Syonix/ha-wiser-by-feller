@@ -33,6 +33,24 @@
     }
   },
   "services": {
+    "status_light": {
+      "service": "mdi:led-on"
+    },
+    "set_button_led_override": {
+      "service": "mdi:lightbulb-on-outline"
+    },
+    "clear_button_led_override": {
+      "service": "mdi:lightbulb-off-outline"
+    },
+    "find_button": {
+      "service": "mdi:gesture-tap-button"
+    },
+    "register_button": {
+      "service": "mdi:plus-circle-outline"
+    },
+    "unregister_button": {
+      "service": "mdi:minus-circle-outline"
+    },
     "create_system_flag": {
       "service": "mdi:flag-plus"
     },

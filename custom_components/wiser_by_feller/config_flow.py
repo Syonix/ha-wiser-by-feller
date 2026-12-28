@@ -107,19 +107,15 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if e.status == 404:
                     return self.async_abort(reason="not_wiser_gateway")
 
-                errors["base"] = (
-                    f"Unexpected error while trying to connect: {type(e)} {e}"
-                )
+                errors["base"] = "unknown"
                 _LOGGER.exception("Unexpected exception")
             except ConnectionTimeoutError:
                 errors["base"] = "connection_timeout"
                 _LOGGER.exception("Connection timeout")
             except InvalidUrlClientError:
                 errors["base"] = "invalid_host"
-            except Exception as e:
-                errors["base"] = (
-                    f"Unexpected error while trying to connect: {type(e)} {e}"
-                )
+            except Exception:
+                errors["base"] = "unknown"
                 _LOGGER.exception("Unexpected exception")
             else:
                 return self.async_create_entry(title=info["title"], data=info)

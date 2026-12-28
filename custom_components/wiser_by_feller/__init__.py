@@ -211,7 +211,11 @@ def _raise_button_led_error(err: UnsuccessfulRequest) -> None:
             translation_domain=DOMAIN,
             translation_key="device_firmware_too_old",
         ) from err
-    raise ServiceValidationError(str(err)) from err
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="button_led_failed",
+        translation_placeholders={"error": str(err)},
+    ) from err
 
 
 def _resolve_coordinator(
