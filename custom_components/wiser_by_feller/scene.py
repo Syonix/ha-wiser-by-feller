@@ -68,4 +68,4 @@ class WiserSceneEntity(HaScene):
         """Trigger the Wiser scene."""
         assert self.coordinator.jobs is not None
         job = self.coordinator.jobs[self._scene.job]
-        await job.async_trigger_all()
+        await job.async_trigger_all()  # type: ignore[no-untyped-call]

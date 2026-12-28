@@ -240,11 +240,13 @@ async def test_device_diagnostics_gateway_device(hass, mock_config_entry):
     mock_config_entry.runtime_data = coord
     mock_config_entry.add_to_hass(hass)
 
-    # Create a mock DeviceEntry for the gateway
+    # Create a mock DeviceEntry for the gateway (even when renamed)
+    coord.gateway_device_id = "gw-device-id"
     device_entry = MagicMock()
-    device_entry.name = f"{mock_config_entry.title} µGateway"
+    device_entry.id = "gw-device-id"
+    device_entry.name = "Renamed Gateway"
     device_entry.identifiers = {(DOMAIN, "GW_SN")}
-    device_entry.json_repr = '{"name": "Test Wiser µGateway", "identifiers": []}'
+    device_entry.json_repr = '{"name": "Renamed Gateway", "identifiers": []}'
 
     result = await async_get_device_diagnostics(hass, mock_config_entry, device_entry)
 
@@ -297,10 +299,12 @@ async def test_device_diagnostics_gateway_includes_health(hass, mock_config_entr
     mock_config_entry.runtime_data = coord
     mock_config_entry.add_to_hass(hass)
 
+    coord.gateway_device_id = "gw-device-id"
     device_entry = MagicMock()
-    device_entry.name = f"{mock_config_entry.title} µGateway"
+    device_entry.id = "gw-device-id"
+    device_entry.name = "Renamed Gateway"
     device_entry.identifiers = {(DOMAIN, "GW_SN")}
-    device_entry.json_repr = '{"name": "Test Wiser µGateway", "identifiers": []}'
+    device_entry.json_repr = '{"name": "Renamed Gateway", "identifiers": []}'
 
     result = await async_get_device_diagnostics(hass, mock_config_entry, device_entry)
 
@@ -324,3 +328,9 @@ async def test_device_diagnostics_redacts_serial_in_device_data(
 
     result = await async_get_device_diagnostics(hass, mock_config_entry, device_entry)
     assert "SHOULD_BE_REDACTED" not in str(result["device_data"])
+
+
+def test_to_redact_includes_expanded_pii_fields():
+    """TO_REDACT includes expanded identity/network fields."""
+    for field in ("username", "import_user", "mac", "bssid", "ip", "title", "name"):
+        assert field in TO_REDACT

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from aiowiserbyfeller import Device, HvacGroup
 from aiowiserbyfeller.const import UNIT_TEMPERATURE_CELSIUS
@@ -29,7 +30,9 @@ _LOGGER = logging.getLogger(__name__)
 _SUPPORTS_NATIVE_TEMPERATURE = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 11)
 
 
-def resolve_room(coordinator: WiserCoordinator, group: HvacGroup) -> dict | None:
+def resolve_room(
+    coordinator: WiserCoordinator, group: HvacGroup
+) -> dict[str, Any] | None:
     """Return an HVAC group's room.
 
     If all loads share the same room, return that. Otherwise, return None.
@@ -81,7 +84,7 @@ class WiserHvacGroupDeviceEntity:
 
     coordinator: WiserCoordinator
     _hvac_group: HvacGroup | None
-    _room: dict | None
+    _room: dict[str, Any] | None
     _attr_device_unique_id: str
 
     @property
@@ -123,7 +126,7 @@ class WiserHvacGroupEntity(WiserHvacGroupDeviceEntity, WiserEntity, ClimateEntit
         coordinator: WiserCoordinator,
         hvac_group: HvacGroup,
         thermostat: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up wiser ping button entity."""
         super().__init__(coordinator, None, None, room)
@@ -132,10 +135,6 @@ class WiserHvacGroupEntity(WiserHvacGroupDeviceEntity, WiserEntity, ClimateEntit
         self._thermostat = thermostat
         self._attr_unique_id = f"{thermostat.id}_hvac_group"  # A temperature sensor can only be bound to one group
         self._attr_device_unique_id = self._attr_unique_id
-        self._attr_hvac_modes = [
-            HVACMode.OFF,
-            HVACMode.HEAT,
-        ]
         self._attr_supported_features = (
             ClimateEntityFeature.TARGET_TEMPERATURE
             | ClimateEntityFeature.TURN_ON
@@ -146,13 +145,13 @@ class WiserHvacGroupEntity(WiserHvacGroupDeviceEntity, WiserEntity, ClimateEntit
     def _handle_coordinator_update(self) -> None:
         """Handle updated entity data from the coordinator."""
         if self.coordinator.hvac_states is not None:
-            self._hvac_group.raw_state = self.coordinator.hvac_states[
-                self._hvac_group.id
-            ]
+            raw_state = self.coordinator.hvac_states.get(self._hvac_group.id)
+            if raw_state is not None:
+                self._hvac_group.raw_state = raw_state
         self.async_write_ha_state()
 
     @property
-    def hvac_modes(self):
+    def hvac_modes(self) -> list[HVACMode]:
         """Return the list of available hvac operation modes."""
         return [
             HVACMode.OFF,
@@ -187,12 +186,14 @@ class WiserHvacGroupEntity(WiserHvacGroupDeviceEntity, WiserEntity, ClimateEntit
     @property
     def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
-        return self._hvac_group.ambient_temperature
+        val = self._hvac_group.ambient_temperature
+        return float(val) if val is not None else None
 
     @property
     def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
-        return self._hvac_group.target_temperature
+        val = self._hvac_group.target_temperature
+        return float(val) if val is not None else None
 
     @property
     def target_temperature_step(self) -> float:
@@ -202,17 +203,17 @@ class WiserHvacGroupEntity(WiserHvacGroupDeviceEntity, WiserEntity, ClimateEntit
     @property
     def min_temp(self) -> float:
         """Return the minimum temperature."""
-        return self._hvac_group.min_temperature
+        return float(self._hvac_group.min_temperature)
 
     @property
     def max_temp(self) -> float:
         """Return the maximum temperature."""
-        return self._hvac_group.max_temperature
+        return float(self._hvac_group.max_temperature)
 
     @property
     def native_temperature_unit(self) -> str:
         """Return the unit of measurement used by the platform."""
-        return UNIT_TEMPERATURE_CELSIUS
+        return str(UNIT_TEMPERATURE_CELSIUS)
 
     if not _SUPPORTS_NATIVE_TEMPERATURE:
         # Only runs before HA 2026.11; these properties are Final since then.
@@ -220,7 +221,7 @@ class WiserHvacGroupEntity(WiserHvacGroupDeviceEntity, WiserEntity, ClimateEntit
         target_temperature = native_target_temperature  # type: ignore[misc]
         temperature_unit = native_temperature_unit  # type: ignore[misc]
 
-    async def async_set_hvac_mode(self, hvac_mode):
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
         _LOGGER.debug(
             "Turning mode to %s for HVAC group #%s.", hvac_mode, self._hvac_group.id
@@ -230,24 +231,24 @@ class WiserHvacGroupEntity(WiserHvacGroupDeviceEntity, WiserEntity, ClimateEntit
         else:  # HEAT or COOL
             await self.async_turn_on()
 
-    async def async_turn_on(self):
+    async def async_turn_on(self) -> None:
         """Turn the entity on."""
         _LOGGER.debug("Turning on HVAC group #%s.", self._hvac_group.id)
-        await self._hvac_group.async_enable()
+        await self._hvac_group.async_enable()  # type: ignore[no-untyped-call]
 
-    async def async_turn_off(self):
+    async def async_turn_off(self) -> None:
         """Turn the entity off."""
         _LOGGER.debug("Turning off HVAC group #%s.", self._hvac_group.id)
-        await self._hvac_group.async_disable()
+        await self._hvac_group.async_disable()  # type: ignore[no-untyped-call]
 
-    async def async_set_temperature(self, **kwargs):
+    async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
 
         temp = kwargs.get("temperature")
-        if kwargs.get("temperature") is None:
+        if temp is None:
             return
 
-        target = round(temp, 1)
+        target = round(float(temp), 1)
         _LOGGER.debug(
             "Setting target temperature for HVAC group #%s to %s °C.",
             self._hvac_group.id,

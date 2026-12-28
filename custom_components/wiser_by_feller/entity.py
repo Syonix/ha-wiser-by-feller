@@ -44,7 +44,7 @@ class WiserEntity(CoordinatorEntity["WiserCoordinator"]):
         coordinator: WiserCoordinator,
         load: Load | None,
         device: Device | None,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up base entity."""
         super().__init__(coordinator)  # TODO: Is this required?
@@ -133,6 +133,7 @@ def device_identifier(coordinator: WiserCoordinator, device: Device) -> str:
     a device with loads is represented by the device of its first load and
     other devices by a device of their own.
     """
+    assert device.id is not None
     if device.id in coordinator.assigned_thermostats:
         return f"{device.id}_hvac_group"
 
@@ -154,7 +155,8 @@ class WiserTouchDisplayEntity(CoordinatorEntity["WiserCoordinator"]):
     def __init__(self, coordinator: WiserCoordinator, device: Device, key: str) -> None:
         """Set up the entity."""
         super().__init__(coordinator)
-        self._device_id = device.id
+        assert device.id is not None
+        self._device_id: str = device.id
         self._key = key
         self._attr_translation_key = key
         self._attr_unique_id = f"{device.id}_touch_display_{key}"

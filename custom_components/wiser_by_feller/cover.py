@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from typing import Any
 
 from aiohttp import ClientError
-from aiowiserbyfeller import Device, Load, Motor, UnsuccessfulRequest
+from aiowiserbyfeller import Device, Motor, UnsuccessfulRequest
 from aiowiserbyfeller.const import KIND_AWNING, KIND_VENETIAN_BLINDS
 from homeassistant.components.cover import (
     CoverDeviceClass,
@@ -31,6 +32,7 @@ PARALLEL_UPDATES = 0
 _LOGGER = logging.getLogger(__name__)
 TRACKING_POLL_INTERVAL = 1
 TRACKING_MAX_DURATION = 120
+COALESCE_DELAY = 0.2
 
 # CoverServiceArgument exists since HA 2026.11; the ATTR_* constants are
 # deprecated since 2026.12.
@@ -78,14 +80,14 @@ async def async_setup_entry(
 class WiserRelayEntity(WiserEntity, CoverEntity):
     """Wiser entity class for basic motor entities."""
 
-    _load: Load
+    _load: Motor
 
     def __init__(
         self,
         coordinator: WiserCoordinator,
-        load: Load,
+        load: Motor,
         device: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up the relay entity."""
         super().__init__(coordinator, load, device, room)
@@ -113,7 +115,7 @@ class WiserRelayEntity(WiserEntity, CoverEntity):
         if self._load.state is None or self._load.state.get("level") is None:
             return None
         closed_level = 0 if self._is_awning else 10000
-        return self._load.state["level"] == closed_level
+        return bool(self._load.state["level"] == closed_level)
 
     @property
     def is_moving(self) -> bool:
@@ -140,17 +142,17 @@ class WiserRelayEntity(WiserEntity, CoverEntity):
         closing_direction = "up" if self._is_awning else "down"
         return self._load.state.get("moving") == closing_direction
 
-    async def async_stop_cover(self, **kwargs):
+    async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop the cover."""
         await self.stop_tracking()
-        await self._load.async_stop()
+        await self._load.async_stop()  # type: ignore[no-untyped-call]
 
-    async def async_open_cover(self, **kwargs):
+    async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
         await self._load.async_set_level(10000 if self._is_awning else 0)
         self.start_tracking()
 
-    async def async_close_cover(self, **kwargs):
+    async def async_close_cover(self, **kwargs: Any) -> None:
         """Close cover."""
         await self._load.async_set_level(0 if self._is_awning else 10000)
         self.start_tracking()
@@ -180,7 +182,7 @@ class WiserRelayEntity(WiserEntity, CoverEntity):
                 for _ in range(max_iterations):
                     await asyncio.sleep(TRACKING_POLL_INTERVAL)
                     _LOGGER.debug("Load #%s: Checking current position", self._load.id)
-                    await self._load.async_refresh_state()
+                    await self._load.async_refresh_state()  # type: ignore[no-untyped-call]
                     if not self.is_moving:
                         return
             _LOGGER.debug(
@@ -234,9 +236,9 @@ class WiserCoverEntity(WiserRelayEntity, CoverEntity):
     def __init__(
         self,
         coordinator: WiserCoordinator,
-        load: Load,
+        load: Motor,
         device: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up Wiser cover entity."""
         super().__init__(coordinator, load, device, room)
@@ -248,6 +250,57 @@ class WiserCoverEntity(WiserRelayEntity, CoverEntity):
             | CoverEntityFeature.SET_POSITION
         )
 
+        self._pending_level: int | None = None
+        self._pending_tilt: int | None = None
+        self._coalesce_task: asyncio.Task[None] | None = None
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Cancel pending coalescing and tracking tasks when removed."""
+        await self._cancel_coalescing()
+        await super().async_will_remove_from_hass()
+
+    async def _cancel_coalescing(self) -> None:
+        """Cancel any pending coalesced position/tilt command."""
+        self._pending_level = None
+        self._pending_tilt = None
+        task = self._coalesce_task
+        self._coalesce_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    async def _flush_coalesced_command(self) -> None:
+        """Wait briefly so concurrent position and tilt calls merge into one request."""
+        try:
+            await asyncio.sleep(COALESCE_DELAY)
+            level = self._pending_level
+            tilt = self._pending_tilt
+            self._pending_level = None
+            self._pending_tilt = None
+            if level is not None and tilt is not None:
+                await self._load.async_set_target_state({"level": level, "tilt": tilt})
+            elif level is not None:
+                await self._load.async_set_level(level)
+            elif tilt is not None:
+                await self._load.async_set_tilt(tilt)
+            if level is not None:
+                self.start_tracking()
+        finally:
+            if self._coalesce_task is asyncio.current_task():
+                self._coalesce_task = None
+
+    async def _enqueue_coalesced(
+        self, *, level: int | None = None, tilt: int | None = None
+    ) -> None:
+        """Record pending target level/tilt and await the shared coalesced flush."""
+        if level is not None:
+            self._pending_level = level
+        if tilt is not None:
+            self._pending_tilt = tilt
+        if self._coalesce_task is None or self._coalesce_task.done():
+            self._coalesce_task = asyncio.create_task(self._flush_coalesced_command())
+        await self._coalesce_task
     @property
     def current_cover_position(self) -> int | None:
         """Return current position of cover. None is unknown, 0 is closed, 100 is fully open."""
@@ -258,18 +311,20 @@ class WiserCoverEntity(WiserRelayEntity, CoverEntity):
             self._load.state["level"], invert=not self._is_awning
         )
 
-    async def async_set_cover_position(self, **kwargs):
+    async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        level = cover_position_to_wiser(
-            kwargs.get(_POSITION), invert=not self._is_awning
+        position = kwargs.get(_POSITION)
+        if position is None:
+            return
+        await self._enqueue_coalesced(
+            level=cover_position_to_wiser(int(position), invert=not self._is_awning)
         )
-        await self._load.async_set_level(level)
-        self.start_tracking()
 
-    async def async_stop_cover(self, **kwargs):
+    async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop the cover."""
+        await self._cancel_coalescing()
         await self.stop_tracking()
-        await self._load.async_stop()
+        await self._load.async_stop()  # type: ignore[no-untyped-call]
 
 
 class WiserTiltableCoverEntity(WiserCoverEntity, CoverEntity):
@@ -278,9 +333,9 @@ class WiserTiltableCoverEntity(WiserCoverEntity, CoverEntity):
     def __init__(
         self,
         coordinator: WiserCoordinator,
-        load: Load,
+        load: Motor,
         device: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up Wiser tiltable cover entity."""
         super().__init__(coordinator, load, device, room)
@@ -318,20 +373,23 @@ class WiserTiltableCoverEntity(WiserCoverEntity, CoverEntity):
             return None
         return wiser_to_cover_tilt(self._load.state["tilt"])
 
-    async def async_open_cover_tilt(self, **kwargs):
+    async def async_open_cover_tilt(self, **kwargs: Any) -> None:
         """Open the cover tilt."""
         await self._load.async_set_tilt(9)
 
-    async def async_close_cover_tilt(self, **kwargs):
+    async def async_close_cover_tilt(self, **kwargs: Any) -> None:
         """Close the cover tilt."""
         await self._load.async_set_tilt(0)
 
-    async def async_set_cover_tilt_position(self, **kwargs):
+    async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
-        tilt = cover_tilt_to_wiser(kwargs.get(_TILT_POSITION))
-        await self._load.async_set_tilt(tilt)
+        tilt = kwargs.get(_TILT_POSITION)
+        if tilt is None:
+            return
+        await self._enqueue_coalesced(tilt=cover_tilt_to_wiser(int(tilt)))
 
-    async def async_stop_cover_tilt(self, **kwargs):
+    async def async_stop_cover_tilt(self, **kwargs: Any) -> None:
         """Stop the cover."""
+        await self._cancel_coalescing()
         await self.stop_tracking()
-        await self._load.async_stop()
+        await self._load.async_stop()  # type: ignore[no-untyped-call]

@@ -701,3 +701,114 @@ async def test_options_flow_save(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {"allow_missing_gateway_data": True}
+
+
+# ---------------------------------------------------------------------------
+# Hardening: discovery site_info error & reauth wrong_device
+# ---------------------------------------------------------------------------
+
+
+async def test_dhcp_discovery_survives_site_info_error(
+    hass: HomeAssistant, mock_setup_entry
+) -> None:
+    """DHCP discovery falls back to hostname when async_get_site_info() fails."""
+    mock_api = AsyncMock()
+    mock_api.async_get_info.return_value = {"sn": MOCK_SN, "hostname": "wiser-test"}
+    mock_api.async_get_site_info.side_effect = UnsuccessfulRequest("boom")
+
+    with (
+        patch(
+            "custom_components.wiser_by_feller.config_flow.WiserByFellerAPI",
+            return_value=mock_api,
+        ),
+        patch("custom_components.wiser_by_feller.config_flow.Auth"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_DHCP},
+            data=DhcpServiceInfo(
+                ip=MOCK_HOST, macaddress="aabbccddeeff", hostname="wiser-test"
+            ),
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+
+async def test_reauth_confirm_aborts_on_wrong_device(
+    hass: HomeAssistant, mock_setup_entry
+) -> None:
+    """Reauth confirm aborts with wrong_device when SN does not match entry."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": MOCK_HOST, "token": "old-token", "sn": MOCK_SN},
+        unique_id=MOCK_SN,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+
+    mock_api = AsyncMock()
+    mock_api.async_get_info.return_value = {
+        "sn": "OTHER_GATEWAY_SN",
+        "hostname": "other-wiser",
+    }
+    mock_api.async_get_site_info.return_value = MOCK_SITE
+    mock_auth = AsyncMock()
+    mock_auth.claim.return_value = MOCK_TOKEN
+
+    with (
+        patch(
+            "custom_components.wiser_by_feller.config_flow.WiserByFellerAPI",
+            return_value=mock_api,
+        ),
+        patch(
+            "custom_components.wiser_by_feller.config_flow.Auth",
+            return_value=mock_auth,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=USER_INPUT
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_device"
+
+
+async def test_reauth_confirm_handles_unsuccessful_request(
+    hass: HomeAssistant, mock_setup_entry
+) -> None:
+    """Reauth confirm surfaces cannot_connect on UnsuccessfulRequest."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": MOCK_HOST, "token": "old-token", "sn": MOCK_SN},
+        unique_id=MOCK_SN,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+
+    mock_api = AsyncMock()
+    mock_api.async_get_info.side_effect = UnsuccessfulRequest("unreachable")
+
+    with (
+        patch(
+            "custom_components.wiser_by_feller.config_flow.WiserByFellerAPI",
+            return_value=mock_api,
+        ),
+        patch("custom_components.wiser_by_feller.config_flow.Auth"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=USER_INPUT
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}

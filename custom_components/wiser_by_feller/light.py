@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from aiowiserbyfeller import DaliRgbw, DaliTw, Device, Dim, Load, OnOff
+from aiowiserbyfeller import DaliRgbw, DaliTw, Device, Dim, OnOff
 from aiowiserbyfeller.const import KIND_LIGHT
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
@@ -61,14 +61,14 @@ async def async_setup_entry(
 class WiserOnOffEntity(WiserEntity, LightEntity):
     """Entity class for simple non-dimmable lights."""
 
-    _load: Load
+    _load: OnOff
 
     def __init__(
         self,
         coordinator: WiserCoordinator,
-        load: Load,
+        load: OnOff,
         device: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up Wiser on/off light entity."""
         super().__init__(coordinator, load, device, room)
@@ -101,14 +101,14 @@ class WiserOnOffEntity(WiserEntity, LightEntity):
 class WiserDimEntity(WiserEntity, LightEntity):
     """Entity class for simple dimmable lights."""
 
-    _load: Load
+    _load: Dim
 
     def __init__(
         self,
         coordinator: WiserCoordinator,
-        load: Load,
+        load: Dim,
         device: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up Wiser dimmable light entity."""
         super().__init__(coordinator, load, device, room)
@@ -124,7 +124,7 @@ class WiserDimEntity(WiserEntity, LightEntity):
         return bri > 0 if bri is not None else None
 
     @property
-    def brightness(self):
+    def brightness(self) -> int | None:
         """Return the brightness of this light between 0..255."""
         if self._load.raw_state is None:
             return None
@@ -157,7 +157,7 @@ class WiserDimEntity(WiserEntity, LightEntity):
 class WiserDimTwEntity(WiserEntity, LightEntity):
     """Entity class for DALI tunable white dimmable lights."""
 
-    _load: Load
+    _load: DaliTw
     _attr_color_mode = ColorMode.COLOR_TEMP
     _attr_supported_color_modes = {ColorMode.COLOR_TEMP}
     _attr_min_color_temp_kelvin = 1000
@@ -184,7 +184,8 @@ class WiserDimTwEntity(WiserEntity, LightEntity):
         """Return the current color temperature in Kelvin."""
         if self._load.raw_state is None:
             return None
-        return self._load.raw_state.get("ct")
+        ct = self._load.raw_state.get("ct")
+        return int(ct) if ct is not None else None
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on device load with optional brightness and color temperature."""
@@ -227,7 +228,7 @@ class WiserDimTwEntity(WiserEntity, LightEntity):
 class WiserDimRgbwEntity(WiserEntity, LightEntity):
     """Entity class for DALI RGBW dimmable lights."""
 
-    _load: Load
+    _load: DaliRgbw
     _attr_color_mode = ColorMode.RGBW
     _attr_supported_color_modes = {ColorMode.RGBW}
 

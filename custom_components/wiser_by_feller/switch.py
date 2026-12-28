@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from aiowiserbyfeller import Device, Load, OnOff, SystemFlag
+from aiowiserbyfeller import Device, OnOff, SystemFlag
 from aiowiserbyfeller.const import KIND_SWITCH
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchEntity
 from homeassistant.const import EntityCategory
@@ -69,7 +69,7 @@ async def async_setup_entry(
     _sync_system_flag_entities()
     entry.async_on_unload(coordinator.async_add_listener(_sync_system_flag_entities))
 
-    entities: list = []
+    entities: list[SwitchEntity] = []
 
     for load in coordinator.loads.values():
         load.raw_state = coordinator.load_states[load.id]
@@ -102,7 +102,8 @@ class WiserTouchDisplaySwitchEntity(WiserTouchDisplayEntity, SwitchEntity):
     @property
     def is_on(self) -> bool | None:
         """Return true if the setting is enabled."""
-        return self._value
+        val = self._value
+        return bool(val) if val is not None else None
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable the setting."""
@@ -116,14 +117,14 @@ class WiserTouchDisplaySwitchEntity(WiserTouchDisplayEntity, SwitchEntity):
 class WiserOnOffSwitchEntity(WiserEntity, SwitchEntity):
     """Entity class for simple on/off switches configured as such in the Wiser ecosystem (outlets, fans, etc.)."""
 
-    _load: Load
+    _load: OnOff
 
     def __init__(
         self,
         coordinator: WiserCoordinator,
-        load: Load,
+        load: OnOff,
         device: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up Wiser on/off switch entity."""
         super().__init__(coordinator, load, device, room)
@@ -216,15 +217,15 @@ class WiserSystemFlag(CoordinatorEntity["WiserCoordinator"], SwitchEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable flag."""
-        await self._flag.async_enable()
+        await self._flag.async_enable()  # type: ignore[no-untyped-call]
         self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable flag."""
-        await self._flag.async_disable()
+        await self._flag.async_disable()  # type: ignore[no-untyped-call]
         self.async_write_ha_state()
 
     async def async_toggle(self, **kwargs: Any) -> None:
         """Toggle flag."""
-        await self._flag.async_toggle()
+        await self._flag.async_toggle()  # type: ignore[no-untyped-call]
         self.async_write_ha_state()

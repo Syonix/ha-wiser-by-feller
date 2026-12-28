@@ -107,7 +107,8 @@ class WiserTouchDisplayNumberEntity(WiserTouchDisplayEntity, NumberEntity):
     @property
     def native_value(self) -> float | None:
         """Return the current value."""
-        return self._value
+        val = self._value
+        return float(val) if val is not None else None
 
     async def async_set_native_value(self, value: float) -> None:
         """Change the value on the device."""

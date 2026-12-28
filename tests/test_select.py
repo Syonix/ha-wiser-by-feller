@@ -83,6 +83,25 @@ async def test_release_channel_rejects_unsupported_option():
         await entity.async_select_option("unknown_channel")
 
 
+async def test_release_channel_logs_recovery_info(caplog):
+    """Transitioning from unavailable back to available logs an INFO message."""
+    coord = _make_coordinator()
+    coord.api.async_get_updates_channel.side_effect = UnsuccessfulRequest("down")
+    entity = WiserReleaseChannelEntity(coord)
+
+    with caplog.at_level(logging.INFO):
+        await entity.async_update()
+        assert entity.available is False
+        coord.api.async_get_updates_channel.side_effect = None
+        await entity.async_update()
+
+    assert entity.available is True
+    assert any(
+        r.levelno == logging.INFO and "available again" in r.message
+        for r in caplog.records
+    )
+
+
 async def test_release_channel_unavailable_on_error():
     """Request errors mark the entity unavailable."""
     coord = _make_coordinator()

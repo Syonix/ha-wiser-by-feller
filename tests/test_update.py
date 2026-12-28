@@ -349,3 +349,19 @@ async def test_update_waits_for_deployment():
 
     assert entity.latest_version == entity.installed_version
     assert entity.release_summary is None
+
+
+async def test_update_logs_recovery_info(caplog):
+    """Transitioning from unavailable back to available logs an INFO message."""
+    coord = _make_coordinator()
+    coord.api.async_get_updater_installed.side_effect = TimeoutError("down")
+    entity = WiserFirmwareUpdateEntity(coord)
+
+    with caplog.at_level("INFO"):
+        await entity.async_update()
+        assert entity.available is False
+        coord.api.async_get_updater_installed.side_effect = None
+        await entity.async_update()
+
+    assert entity.available is True
+    assert any("available again" in r.message for r in caplog.records)

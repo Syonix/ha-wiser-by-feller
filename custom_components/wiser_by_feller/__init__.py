@@ -35,7 +35,7 @@ from .const import (
 )
 from .coordinator import WiserConfigEntry, WiserCoordinator
 from .firmware import WiserFirmwareDeploymentCoordinator
-from .util import gateway_identifier
+from .util import gateway_identifier, rgb_tuple_to_hex
 from .validation import vol
 
 _LOGGER = logging.getLogger(__name__)
@@ -86,11 +86,6 @@ ATTR_SCENE_ENTITY_ID = "scene_entity_id"
 ATTR_FLAG_ENTITY_ID = "flag_entity_id"
 
 SYSTEM_FLAG_SYMBOL_REGEX = r"^[A-Za-z0-9_]+$"
-
-
-def rgb_tuple_to_hex(rgb: tuple[int, int, int]) -> str:
-    """Convert RGB tuple to hex color."""
-    return "#{:02x}{:02x}{:02x}".format(*rgb)
 
 
 def validate_rgb_color(value: Any) -> tuple[int, int, int]:
@@ -237,7 +232,8 @@ def _resolve_coordinator(
     if entry_id is not None:
         for entry in loaded:
             if entry.entry_id == entry_id:
-                return entry.runtime_data
+                coord: WiserCoordinator = entry.runtime_data
+                return coord
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="no_gateway_loaded",
@@ -253,7 +249,8 @@ def _resolve_coordinator(
             translation_domain=DOMAIN,
             translation_key="specify_gateway",
         )
-    return loaded[0].runtime_data
+    default_coord: WiserCoordinator = loaded[0].runtime_data
+    return default_coord
 
 
 def _resolve_flag_entity(
@@ -449,7 +446,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         device = result.get("device")
         channel = result.get("channel")
 
-        fields: dict = {"room_name": None, "device_name": None, "scene_name": None}
+        fields: dict[str, Any] = {
+            "room_name": None,
+            "device_name": None,
+            "scene_name": None,
+        }
 
         if (
             button_id is None
@@ -494,6 +495,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         button = await coordinator.async_register_button(
             call.data[ATTR_DEVICE], call.data[ATTR_CHANNEL]
         )
+        assert button.id is not None
         fields = coordinator.resolve_managed_button_fields(button.id)
         return {
             "button_id": button.id,
@@ -740,7 +742,8 @@ async def async_remove_stale_devices(
         expected.add(f"{load.device}_{load.channel}")
 
     for device in coord.devices.values():
-        expected.add(device.id)
+        if device.id is not None:
+            expected.add(device.id)
 
     for hvac_group in (coord.hvac_groups or {}).values():
         if hvac_group.thermostat_ref is not None:
