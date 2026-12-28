@@ -96,6 +96,12 @@
       },
       "trigger_job": {
         "name": "Trigger job"
+      },
+      "script_start": {
+        "name": "Start script {name}"
+      },
+      "script_stop": {
+        "name": "Stop script {name}"
       }
     },
     "sensor": {
@@ -193,6 +199,9 @@
       },
       "ntp_synced": {
         "name": "NTP sync"
+      },
+      "gps_time_status": {
+        "name": "GPS time status"
       }
     },
     "update": {
@@ -246,6 +255,9 @@
       },
       "hvac_excluded": {
         "name": "Heating/cooling excluded"
+      },
+      "west_group": {
+        "name": "Weather protection group {id}"
       }
     },
     "event": {
@@ -444,6 +456,12 @@
     },
     "find_button_timeout": {
       "message": "No button was pressed within 2 minutes. Find-me mode cancelled."
+    },
+    "cover_protection_unsupported": {
+      "message": "Cover protection requires µGateway firmware 6.0.49 or newer."
+    },
+    "cover_protection_failed": {
+      "message": "Failed to set cover protection: {error}"
     }
   },
   "services": {
@@ -646,6 +664,28 @@
         "flag_entity_id": {
           "name": "System flag",
           "description": "The switch entity of the system flag."
+        }
+      }
+    },
+    "set_cover_protection": {
+      "name": "Set Cover Protection",
+      "description": "Command a weather/safety protection action on a motor load (requires µGateway firmware 6.0.49 or newer).",
+      "fields": {
+        "config_entry_id": {
+          "name": "µGateway",
+          "description": "The µGateway the motor load belongs to. Optional with a single gateway; required when multiple are configured."
+        },
+        "load_id": {
+          "name": "Load ID",
+          "description": "Numeric Wiser load ID of the motor cover."
+        },
+        "action": {
+          "name": "Action",
+          "description": "Protection action to apply to the motor load."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Lock duration in minutes (0–255)."
         }
       }
     }

@@ -360,3 +360,51 @@ unassign_scene_flag:
           filter:
             - integration: wiser_by_feller
               domain: switch
+
+set_cover_protection:
+  name: Set Cover Protection
+  description: >
+    Command a weather/safety protection action on a motor load (requires
+    µGateway firmware 6.0.49 or newer).
+  fields:
+    config_entry_id:
+      name: µGateway
+      description: The µGateway the motor load belongs to. Optional with a single gateway; required when multiple are configured.
+      required: false
+      selector:
+        config_entry:
+          integration: wiser_by_feller
+
+    load_id:
+      name: Load ID
+      description: Numeric Wiser load ID of the motor cover.
+      required: true
+      selector:
+        number:
+          min: 1
+          mode: box
+
+    action:
+      name: Action
+      description: Protection action to apply to the motor load.
+      required: true
+      selector:
+        select:
+          options:
+            - "off"
+            - "up"
+            - "down"
+            - "stay and lock"
+            - "up and lock"
+            - "down and lock"
+            - "down and tilt and lock"
+
+    duration:
+      name: Duration
+      description: Lock duration in minutes (0–255).
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from aiowiserbyfeller import Device, Hvac, HvacGroup, Load
+from aiowiserbyfeller import Device, Hvac, HvacGroup, Load, SystemCondition, WestGroup
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
@@ -13,11 +13,15 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .climate import WiserHvacGroupDeviceEntity, resolve_room
+from .const import DOMAIN
 from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity
+from .util import gateway_identifier
 
 PARALLEL_UPDATES = 0
 
@@ -102,6 +106,16 @@ async def async_setup_entry(
                 )
                 for description in HVAC_FLAG_DESCRIPTIONS
             )
+
+    entities.extend(
+        WiserSystemConditionEntity(coordinator, cond)
+        for cond in (getattr(coordinator, "system_conditions", None) or [])
+    )
+    entities.extend(
+        WiserWestGroupEntity(coordinator, wg)
+        for wg in (getattr(coordinator, "west_groups", None) or {}).values()
+        if wg.id is not None
+    )
 
     if entities:
         async_add_entities(entities)
@@ -189,3 +203,87 @@ class WiserHvacFlagEntity(WiserHvacGroupDeviceEntity, WiserEntity, BinarySensorE
                 return None
             return bool(ops.get(self._hvac_group.id))
         return None
+
+
+class WiserSystemConditionEntity(
+    CoordinatorEntity["WiserCoordinator"], BinarySensorEntity
+):
+    """Read-only binary sensor for a Wiser system condition."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self, coordinator: WiserCoordinator, condition: SystemCondition
+    ) -> None:
+        """Set up the system condition binary sensor."""
+        super().__init__(coordinator)
+        self._condition_id = condition.id
+        self._condition = condition
+        gw_id = gateway_identifier(coordinator)
+        self._attr_unique_id = f"{gw_id}_condition_{condition.id}"
+        self._attr_name = condition.name or f"Condition {condition.id}"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, gw_id)})
+
+    def _current(self) -> SystemCondition:
+        return next(
+            (
+                c
+                for c in self.coordinator.system_conditions
+                if c.id == self._condition_id
+            ),
+            self._condition,
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return the condition value."""
+        return bool(self._current().value)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the condition boolean expression."""
+        return {"expression": self._current().expression}
+
+
+class WiserWestGroupEntity(CoordinatorEntity["WiserCoordinator"], BinarySensorEntity):
+    """Read-only binary sensor for a Wiser WEST weather protection group."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "west_group"
+
+    def __init__(self, coordinator: WiserCoordinator, west_group: WestGroup) -> None:
+        """Set up the WEST group diagnostic binary sensor."""
+        super().__init__(coordinator)
+        assert west_group.id is not None
+        self._west_group_id: int = west_group.id
+        self._west_group = west_group
+        gw_id = gateway_identifier(coordinator)
+        self._attr_unique_id = f"{gw_id}_westgroup_{west_group.id}"
+        self._attr_translation_placeholders = {"id": str(west_group.id)}
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, gw_id)})
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return True if the WEST group currently reports an active trigger."""
+        state = self.coordinator.west_group_states.get(self._west_group_id)
+        if state is None:
+            return False
+        return bool(state.get("active", False))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose WEST group configuration and last WS state."""
+        wg = self.coordinator.west_groups.get(self._west_group_id, self._west_group)
+        attrs: dict[str, Any] = {
+            "loads": wg.loads,
+            "wind": wg.wind,
+            "rain": wg.rain,
+            "hail": wg.hail,
+            "temperature": wg.temperature,
+        }
+        state = self.coordinator.west_group_states.get(self._west_group_id)
+        if state is not None:
+            attrs["state"] = state
+        return attrs

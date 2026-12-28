@@ -96,6 +96,12 @@
       },
       "trigger_job": {
         "name": "Job auslösen"
+      },
+      "script_start": {
+        "name": "Skript {name} starten"
+      },
+      "script_stop": {
+        "name": "Skript {name} stoppen"
       }
     },
     "sensor": {
@@ -193,6 +199,9 @@
       },
       "ntp_synced": {
         "name": "NTP-Synchronisierung"
+      },
+      "gps_time_status": {
+        "name": "GPS-Zeitstatus"
       }
     },
     "update": {
@@ -215,6 +224,9 @@
       },
       "hvac_excluded": {
         "name": "Heizen/Kühlen gesperrt"
+      },
+      "west_group": {
+        "name": "Wetterschutzgruppe {id}"
       }
     },
     "event": {
@@ -444,6 +456,12 @@
     },
     "find_button_timeout": {
       "message": "Innerhalb von 2 Minuten wurde keine Taste gedrückt. Der Suchmodus wurde abgebrochen."
+    },
+    "cover_protection_unsupported": {
+      "message": "Der Storenschutz erfordert µGateway-Firmware 6.0.49 oder neuer."
+    },
+    "cover_protection_failed": {
+      "message": "Storenschutz konnte nicht gesetzt werden: {error}"
     }
   },
   "services": {
@@ -646,6 +664,28 @@
         "flag_entity_id": {
           "name": "Systemflag",
           "description": "Die Schalter-Entität des Systemflags."
+        }
+      }
+    },
+    "set_cover_protection": {
+      "name": "Storenschutz setzen",
+      "description": "Führt eine Wetter-/Sicherheitsschutzaktion für eine Motorlast aus (erfordert µGateway-Firmware 6.0.49 oder neuer).",
+      "fields": {
+        "config_entry_id": {
+          "name": "µGateway",
+          "description": "Das µGateway, zu dem die Motorlast gehört. Bei einem einzelnen Gateway optional; bei mehreren erforderlich."
+        },
+        "load_id": {
+          "name": "Last-ID",
+          "description": "Numerische Wiser-Last-ID des Motor-Storens."
+        },
+        "action": {
+          "name": "Aktion",
+          "description": "Schutzaktion für die Motorlast."
+        },
+        "duration": {
+          "name": "Dauer",
+          "description": "Sperrdauer in Minuten (0–255)."
         }
       }
     }

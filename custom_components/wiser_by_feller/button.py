@@ -79,6 +79,12 @@ async def async_setup_entry(
         if job.id is not None
     )
 
+    for script in getattr(coordinator, "scripts", None) or []:
+        name = script.get("name") if isinstance(script, dict) else None
+        if isinstance(name, str) and name:
+            entities.append(WiserScriptButtonEntity(coordinator, name, "start"))
+            entities.append(WiserScriptButtonEntity(coordinator, name, "stop"))
+
     if entities:
         async_add_entities(entities)
 
@@ -214,3 +220,30 @@ class WiserJobTriggerEntity(CoordinatorEntity["WiserCoordinator"], ButtonEntity)
     async def async_press(self, **kwargs: Any) -> None:
         """Trigger the standalone Wiser job."""
         await self._job.async_trigger_all()  # type: ignore[no-untyped-call]
+
+
+class WiserScriptButtonEntity(CoordinatorEntity["WiserCoordinator"], ButtonEntity):
+    """Button entity to start or stop a Wiser gateway script."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(
+        self, coordinator: WiserCoordinator, script_name: str, action: str
+    ) -> None:
+        """Set up a script start/stop button."""
+        super().__init__(coordinator)
+        self._script_name = script_name
+        self._action = action
+        gw_id = gateway_identifier(coordinator)
+        self._attr_unique_id = f"{gw_id}_script_{script_name}_{action}"
+        self._attr_translation_key = f"script_{action}"
+        self._attr_translation_placeholders = {"name": script_name}
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, gw_id)})
+
+    async def async_press(self, **kwargs: Any) -> None:
+        """Start or stop the script on the µGateway."""
+        if self._action == "start":
+            await self.coordinator.api.async_start_script(self._script_name)
+        else:
+            await self.coordinator.api.async_stop_script(self._script_name)

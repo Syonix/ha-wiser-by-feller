@@ -65,6 +65,9 @@
     },
     "unassign_scene_flag": {
       "service": "mdi:flag-off"
+    },
+    "set_cover_protection": {
+      "service": "mdi:shield-lock-outline"
     }
   }
 }

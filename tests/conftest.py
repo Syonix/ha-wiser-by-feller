@@ -157,6 +157,13 @@ def mock_coordinator(mock_config_entry, mock_gateway):
     coord.ntp_config = None
     coord.net_state = None
     coord.group_ctrls = []
+    coord.west_groups = {}
+    coord.west_group_states = {}
+    coord.schedulers = []
+    coord.timers = []
+    coord.system_conditions = []
+    coord.scripts = []
+    coord.gps_config = None
     coord.all_buttons_summary = None
     coord.ws_connected = True
 

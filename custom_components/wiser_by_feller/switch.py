@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from aiowiserbyfeller import Device, OnOff, SystemFlag
+from aiowiserbyfeller import Device, OnOff, Scheduler, SystemFlag, Timer
 from aiowiserbyfeller.const import KIND_SWITCH
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchEntity
 from homeassistant.const import EntityCategory
@@ -91,6 +91,17 @@ async def async_setup_entry(
             for key in TOUCH_DISPLAY_SWITCHES
             if key in config
         )
+
+    entities.extend(
+        WiserSchedulerSwitchEntity(coordinator, scheduler)
+        for scheduler in (getattr(coordinator, "schedulers", None) or [])
+        if scheduler.id is not None
+    )
+    entities.extend(
+        WiserTimerSwitchEntity(coordinator, timer)
+        for timer in (getattr(coordinator, "timers", None) or [])
+        if timer.id is not None
+    )
 
     if entities:
         async_add_entities(entities)
@@ -229,3 +240,79 @@ class WiserSystemFlag(CoordinatorEntity["WiserCoordinator"], SwitchEntity):
         """Toggle flag."""
         await self._flag.async_toggle()  # type: ignore[no-untyped-call]
         self.async_write_ha_state()
+
+
+class WiserSchedulerSwitchEntity(CoordinatorEntity["WiserCoordinator"], SwitchEntity):
+    """Switch entity to enable or disable a Wiser scheduler."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: WiserCoordinator, scheduler: Scheduler) -> None:
+        """Set up the scheduler switch."""
+        super().__init__(coordinator)
+        assert scheduler.id is not None
+        self._scheduler_id: int = scheduler.id
+        self._scheduler = scheduler
+        gw_id = gateway_identifier(coordinator)
+        self._attr_unique_id = f"{gw_id}_scheduler_{scheduler.id}"
+        self._attr_name = scheduler.name or f"Scheduler {scheduler.id}"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, gw_id)})
+
+    def _current(self) -> Scheduler:
+        return next(
+            (s for s in self.coordinator.schedulers if s.id == self._scheduler_id),
+            self._scheduler,
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return True if the scheduler is enabled."""
+        val = self._current().raw_data.get("enabled")
+        return bool(val) if val is not None else None
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable the scheduler."""
+        await self.coordinator.async_set_scheduler_enabled(self._scheduler_id, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable the scheduler."""
+        await self.coordinator.async_set_scheduler_enabled(self._scheduler_id, False)
+
+
+class WiserTimerSwitchEntity(CoordinatorEntity["WiserCoordinator"], SwitchEntity):
+    """Switch entity to enable or disable a Wiser timer."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: WiserCoordinator, timer: Timer) -> None:
+        """Set up the timer switch."""
+        super().__init__(coordinator)
+        assert timer.id is not None
+        self._timer_id: int = timer.id
+        self._timer = timer
+        gw_id = gateway_identifier(coordinator)
+        self._attr_unique_id = f"{gw_id}_timer_{timer.id}"
+        self._attr_name = f"Timer {timer.id}"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, gw_id)})
+
+    def _current(self) -> Timer:
+        return next(
+            (t for t in self.coordinator.timers if t.id == self._timer_id),
+            self._timer,
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return True if the timer is enabled."""
+        val = self._current().raw_data.get("enabled")
+        return bool(val) if val is not None else None
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable the timer."""
+        await self.coordinator.async_set_timer_enabled(self._timer_id, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable the timer."""
+        await self.coordinator.async_set_timer_enabled(self._timer_id, False)

@@ -287,6 +287,9 @@ async def async_setup_entry(
     if coordinator.ntp_config is not None:
         entities.append(WiserNtpSyncedEntity(coordinator))
 
+    if getattr(coordinator, "gps_config", None) is not None:
+        entities.append(WiserGpsTimeStatusEntity(coordinator))
+
     entities.extend(
         WiserDeviceLastSeenEntity(coordinator, device)
         for device in coordinator.devices.values()
@@ -532,6 +535,40 @@ class WiserNtpSyncedEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity):
         if ntp is None or ntp.get("synced") is None:
             return None
         return "synced" if ntp["synced"] else "unsynced"
+
+
+class WiserGpsTimeStatusEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity):
+    """Diagnostic sensor reporting GPS time status (>=6.0.49)."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+    _attr_has_entity_name = True
+    _attr_translation_key = "gps_time_status"
+
+    def __init__(self, coordinator: WiserCoordinator) -> None:
+        """Set up the GPS time status sensor."""
+        super().__init__(coordinator)
+        serial = gateway_identifier(coordinator)
+        self._attr_unique_id = f"{slugify(serial, separator='_')}_gps_time_status"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+
+    @property
+    def native_value(self) -> str | None:
+        """Return 'enabled', 'disabled', or None if unavailable."""
+        gps = self.coordinator.gps_config
+        if gps is None:
+            return None
+        if gps.get("enabled") is True:
+            return "enabled"
+        if gps.get("enabled") is False:
+            return "disabled"
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose non-sensitive GPS status details."""
+        gps = self.coordinator.gps_config or {}
+        return {k: v for k, v in gps.items() if k != "enabled"}
 
 
 class WiserLastRebootEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity):

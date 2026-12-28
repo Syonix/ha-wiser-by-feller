@@ -70,6 +70,7 @@ SERVICE_UPDATE_SYSTEM_FLAG = "update_system_flag"
 SERVICE_DELETE_SYSTEM_FLAG = "delete_system_flag"
 SERVICE_ASSIGN_SCENE_FLAG = "assign_scene_flag"
 SERVICE_UNASSIGN_SCENE_FLAG = "unassign_scene_flag"
+SERVICE_SET_COVER_PROTECTION = "set_cover_protection"
 
 ATTR_BUTTON_ID = "button_id"
 ATTR_RGB_COLOR = "rgb_color"
@@ -85,6 +86,30 @@ ATTR_VALUE = "value"
 ATTR_NAME = "name"
 ATTR_SCENE_ENTITY_ID = "scene_entity_id"
 ATTR_FLAG_ENTITY_ID = "flag_entity_id"
+ATTR_LOAD_ID = "load_id"
+ATTR_ACTION = "action"
+ATTR_DURATION = "duration"
+
+COVER_PROTECTION_ACTIONS = (
+    "off",
+    "up",
+    "down",
+    "stay and lock",
+    "up and lock",
+    "down and lock",
+    "down and tilt and lock",
+)
+
+SET_COVER_PROTECTION_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Required(ATTR_LOAD_ID): cv.positive_int,
+        vol.Required(ATTR_ACTION): vol.In(COVER_PROTECTION_ACTIONS),
+        vol.Required(ATTR_DURATION): vol.All(
+            vol.Coerce(int), vol.Range(min=0, max=255)
+        ),
+    }
+)
 
 SYSTEM_FLAG_SYMBOL_REGEX = r"^[A-Za-z0-9_]+$"
 
@@ -656,7 +681,28 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         schema=UNASSIGN_SCENE_FLAG_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )
+    _register_cover_protection_service(hass)
     return True
+
+
+def _register_cover_protection_service(hass: HomeAssistant) -> None:
+    """Register the cover protection service (>=6.0.49)."""
+
+    async def async_set_cover_protection_service(call: ServiceCall) -> None:
+        """Command a motor load protection action (>=6.0.49)."""
+        coordinator = _resolve_coordinator(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
+        await coordinator.async_set_cover_protection(
+            call.data[ATTR_LOAD_ID],
+            call.data[ATTR_ACTION],
+            call.data[ATTR_DURATION],
+        )
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_COVER_PROTECTION,
+        async_set_cover_protection_service,
+        schema=SET_COVER_PROTECTION_SCHEMA,
+    )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: WiserConfigEntry) -> bool:
