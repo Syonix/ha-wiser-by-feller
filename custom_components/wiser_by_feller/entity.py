@@ -121,8 +121,8 @@ class WiserEntity(CoordinatorEntity["WiserCoordinator"]):
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated entity data from the coordinator."""
-        if self._load is not None and self.coordinator.states is not None:
-            self._load.raw_state = self.coordinator.states.get(self._load.id)
+        if self._load is not None and self.coordinator.load_states is not None:
+            self._load.raw_state = self.coordinator.load_states.get(self._load.id)
         self.async_write_ha_state()
 
 

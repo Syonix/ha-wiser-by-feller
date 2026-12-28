@@ -78,6 +78,30 @@ async def test_setup_entry_calls_first_refresh(
     mock_coordinator.async_config_entry_first_refresh.assert_called_once()
 
 
+async def test_setup_entry_passes_clientsession_to_coordinator(
+    hass, mock_config_entry, mock_coordinator
+):
+    """async_setup_entry passes HA's shared ClientSession into WiserCoordinator."""
+    mock_session = MagicMock()
+    mock_config_entry.add_to_hass(hass)
+    with (
+        patch(
+            "custom_components.wiser_by_feller.async_get_clientsession",
+            return_value=mock_session,
+        ),
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ) as mock_coord_cls,
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_coord_cls.call_args.kwargs["session"] is mock_session
+
+
 async def test_setup_entry_calls_ws_init_after_first_refresh(
     hass, mock_config_entry, mock_coordinator
 ):

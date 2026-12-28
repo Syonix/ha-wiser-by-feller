@@ -188,7 +188,7 @@ async def test_switch_platform_creates_onoff_switch_entity(
     device = _make_switch_device()
 
     mock_coordinator.loads = {load.id: load}
-    mock_coordinator.states = {load.id: {"bri": 0}}
+    mock_coordinator.load_states = {load.id: {"bri": 0}}
     mock_coordinator.devices = {load.device: device}
     mock_coordinator.rooms = {}
     mock_coordinator.system_flags = []
@@ -217,7 +217,7 @@ async def test_kind_light_onoff_load_not_in_switch_platform(
     device = _make_switch_device()
 
     mock_coordinator.loads = {load.id: load}
-    mock_coordinator.states = {load.id: {"bri": 0}}
+    mock_coordinator.load_states = {load.id: {"bri": 0}}
     mock_coordinator.devices = {load.device: device}
     mock_coordinator.rooms = {}
     mock_coordinator.system_flags = []

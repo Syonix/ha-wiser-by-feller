@@ -13,14 +13,13 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, MANUFACTURER
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity, set_via_gateway
 
 PARALLEL_UPDATES = 0
@@ -47,14 +46,14 @@ def resolve_room(coordinator: WiserCoordinator, group: HvacGroup) -> dict | None
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Wiser climate entities."""
     coordinator: WiserCoordinator = entry.runtime_data
 
     assert coordinator.devices is not None
-    assert coordinator.states is not None
+    assert coordinator.hvac_states is not None
     entities: list[ClimateEntity] = []
     for hvac_group in (
         coordinator.hvac_groups.values() if coordinator.hvac_groups is not None else []
@@ -69,7 +68,7 @@ async def async_setup_entry(
         if thermostat is None:
             continue
 
-        hvac_group.raw_state = coordinator.states[hvac_group.id]
+        hvac_group.raw_state = coordinator.hvac_states[hvac_group.id]
         room = resolve_room(coordinator, hvac_group)
         entities.append(WiserHvacGroupEntity(coordinator, hvac_group, thermostat, room))
 
@@ -146,8 +145,10 @@ class WiserHvacGroupEntity(WiserHvacGroupDeviceEntity, WiserEntity, ClimateEntit
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated entity data from the coordinator."""
-        if self.coordinator.states is not None:
-            self._hvac_group.raw_state = self.coordinator.states[self._hvac_group.id]
+        if self.coordinator.hvac_states is not None:
+            self._hvac_group.raw_state = self.coordinator.hvac_states[
+                self._hvac_group.id
+            ]
         self.async_write_ha_state()
 
     @property

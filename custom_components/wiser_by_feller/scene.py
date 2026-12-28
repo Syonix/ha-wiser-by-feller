@@ -7,11 +7,11 @@ from typing import Any
 
 from aiowiserbyfeller import Scene
 from homeassistant.components.scene import Scene as HaScene
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
+from .util import gateway_identifier
 
 PARALLEL_UPDATES = 0
 _LOGGER = logging.getLogger(__name__)
@@ -19,7 +19,7 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Wiser scenes."""
@@ -58,12 +58,7 @@ class WiserSceneEntity(HaScene):
                 "Please fix the root cause and disable the option."
             )
 
-        assert coordinator.config_entry is not None
-        gateway = (
-            self.coordinator.gateway.combined_serial_number
-            if self.coordinator.gateway is not None
-            else coordinator.config_entry.title
-        )
+        gateway = gateway_identifier(self.coordinator)
 
         self._attr_unique_id = f"{gateway}_scene_{scene.id}"
         self._attr_name = scene.name

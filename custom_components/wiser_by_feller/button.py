@@ -9,14 +9,13 @@ from aiowiserbyfeller import Device, Hvac, HvacGroup, Load
 from aiowiserbyfeller.const import BUTTON_ON, EVENT_CLICK
 from aiowiserbyfeller.enum import BlinkPattern
 from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .climate import WiserHvacGroupDeviceEntity, resolve_room
 from .const import HA_BLUE
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity
 
 PARALLEL_UPDATES = 0
@@ -25,19 +24,19 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Wiser button entities."""
     coordinator: WiserCoordinator = entry.runtime_data
 
     assert coordinator.loads is not None
-    assert coordinator.states is not None
+    assert coordinator.load_states is not None
     assert coordinator.devices is not None
     assert coordinator.rooms is not None
     entities: list[WiserEntity] = []
     for load in coordinator.loads.values():
-        load.raw_state = coordinator.states[load.id]
+        load.raw_state = coordinator.load_states[load.id]
         device = coordinator.devices[load.device]
         room = coordinator.rooms[load.room] if load.room is not None else None
 
