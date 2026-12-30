@@ -11,6 +11,7 @@ from aiowiserbyfeller import (
     Device,
     Hail,
     Humidity,
+    HvacGroup,
     Rain,
     Temperature,
     Wind,
@@ -35,12 +36,18 @@ from custom_components.wiser_by_feller import const as const_mod
 from custom_components.wiser_by_feller.const import DOMAIN
 from custom_components.wiser_by_feller.coordinator import WiserCoordinator
 from custom_components.wiser_by_feller.sensor import (
+    GW_DEVICE_INFO_SENSORS,
     GW_SENSORS,
+    WiserClockDriftEntity,
     WiserCo2SensorEntity,
+    WiserDeviceLastSeenEntity,
+    WiserDevicesInfoEntity,
     WiserHailSensorEntity,
     WiserHumiditySensorEntity,
+    WiserHvacValveLevelEntity,
     WiserIlluminanceSensorEntity,
     WiserLastRebootEntity,
+    WiserNtpSyncedEntity,
     WiserRainSensorEntity,
     WiserSystemHealthEntity,
     WiserTemperatureSensorEntity,
@@ -92,6 +99,8 @@ def _make_device():
     device.a_name = "Druckschalter 1K"
     device.combined_serial_number = "011110_B_000064"
     device.outputs = []
+    device.raw_data = {}
+    device.last_seen = None
     return device
 
 
@@ -746,3 +755,93 @@ async def test_sensor_setup_missing_gateway_uses_title_fallback(
         ent_reg.async_get_entity_id("sensor", DOMAIN, "test_wiser_flash_free")
         is not None
     )
+
+
+# ── WiserHvacValveLevelEntity ─────────────────────────────────────────────────
+
+
+def test_hvac_valve_level_sensor():
+    """Valve opening sensor converts 0..10000 to percentage and handles None."""
+    group = MagicMock(spec=HvacGroup)
+    group.id = 10
+    group.heating_cooling_level = 6550
+    thermostat = _make_device()
+    coord = _make_coordinator()
+    coord.hvac_states = {}
+    entity = WiserHvacValveLevelEntity(coord, group, thermostat, None)
+
+    assert entity.suggested_display_precision == 1
+    assert entity.native_value == 65.5
+    assert entity.native_unit_of_measurement == PERCENTAGE
+
+    group.heating_cooling_level = None
+    assert entity.native_value is None
+
+
+# ── devices/info, last_seen, and sensor metadata ─────────────────────────────
+
+
+def test_devices_info_and_last_seen_sensors():
+    """GW devices/info and per-device last_seen sensors stay disabled by default."""
+    coord = _make_coordinator()
+    coord.devices_info = {"count": 12, "synced": True, "max_last_seen": 45}
+    coord.loads = {}
+    device = _make_device()
+    device.last_seen = 18
+    coord.devices = {device.id: device}
+
+    info_entities = {
+        desc.key: WiserDevicesInfoEntity(coord, desc) for desc in GW_DEVICE_INFO_SENSORS
+    }
+    assert info_entities["devices_count"].native_value == 12
+    assert info_entities["devices_synced"].native_value is True
+    assert info_entities["devices_max_last_seen"].native_value == 45
+    assert all(
+        e.entity_registry_enabled_default is False for e in info_entities.values()
+    )
+
+    last_seen = WiserDeviceLastSeenEntity(coord, device)
+    assert last_seen.native_value == 18
+    assert last_seen.entity_registry_enabled_default is False
+
+
+def test_sensor_metadata_extra_state_attributes():
+    """Optional sensor metadata attrs are exposed when non-None."""
+    coord = _make_coordinator()
+    sensor = _make_sensor(Wind)
+    sensor.cardinal_direction = "NW"
+    sensor.displayed_name = "Roof Wind"
+    sensor.weather_station_sensor = True
+    entity = WiserWindSpeedSensorEntity(coord, _make_device(), None, sensor)
+
+    assert entity.extra_state_attributes == {
+        "cardinal_direction": "NW",
+        "displayed_name": "Roof Wind",
+        "weather_station_sensor": True,
+    }
+
+
+def test_gw_sensors_noisy_defaults_disabled():
+    """Noisy GW diagnostic sensors default to disabled in the entity registry."""
+    by_key = {desc.key: desc for desc in GW_SENSORS}
+    for key in ("wlan_resets", "max_tasks", "reboot_cause", "sockets"):
+        assert by_key[key].entity_registry_enabled_default is False
+
+
+def test_clock_drift_and_ntp_synced_sensors():
+    """Clock drift and NTP sync sensors stay disabled by default and use ENUM."""
+    coord = _make_coordinator()
+    coord.clock_drift_seconds = 1.5
+    coord.ntp_config = {"interval": 6, "urls": ["pool.ntp.org"], "synced": True}
+
+    drift = WiserClockDriftEntity(coord)
+    ntp = WiserNtpSyncedEntity(coord)
+    assert drift.native_value == 1.5
+    assert drift.entity_registry_enabled_default is False
+    assert ntp.device_class == SensorDeviceClass.ENUM
+    assert ntp.options == ["synced", "unsynced"]
+    assert ntp.native_value == "synced"
+    assert ntp.entity_registry_enabled_default is False
+
+    coord.ntp_config = {"interval": 6, "urls": [], "synced": False}
+    assert ntp.native_value == "unsynced"

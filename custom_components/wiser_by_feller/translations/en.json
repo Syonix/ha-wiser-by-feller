@@ -93,6 +93,9 @@
     "button": {
       "identify": {
         "name": "Identify"
+      },
+      "trigger_job": {
+        "name": "Trigger job {job_id}"
       }
     },
     "event": {
@@ -183,6 +186,31 @@
       },
       "sockets": {
         "name": "Sockets"
+      },
+      "valve_opening": {
+        "name": "Valve opening"
+      },
+      "devices_count": {
+        "name": "Devices count"
+      },
+      "devices_synced": {
+        "name": "Devices synced"
+      },
+      "devices_max_last_seen": {
+        "name": "Max device last seen"
+      },
+      "last_seen": {
+        "name": "Last seen"
+      },
+      "clock_drift": {
+        "name": "Clock drift"
+      },
+      "ntp_synced": {
+        "name": "NTP sync",
+        "state": {
+          "synced": "Synced",
+          "unsynced": "Unsynced"
+        }
       }
     },
     "update": {
@@ -224,6 +252,18 @@
     "binary_sensor": {
       "fault": {
         "name": "Fault"
+      },
+      "hvac_window_open": {
+        "name": "Window open"
+      },
+      "hvac_sensor_error": {
+        "name": "Sensor error"
+      },
+      "hvac_valve_error": {
+        "name": "Valve error"
+      },
+      "hvac_excluded": {
+        "name": "Heating/cooling excluded"
       }
     }
   },

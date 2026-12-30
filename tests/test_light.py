@@ -322,6 +322,13 @@ async def test_dim_rgbw_handles_none_raw_state():
     load.async_set_bri_rgbw.assert_called_once_with(10000, 255, 0, 0, 0)
 
 
+def test_dim_exposes_dali_flags():
+    """Dim/TW/RGBW extra_state_attributes expose flags when present."""
+    load = _make_load(Dim, raw_state={"bri": 5000, "flags": {"over_temp": True}})
+    entity = WiserDimEntity(_make_coordinator(), load, _make_device(), None)
+    assert entity.extra_state_attributes == {"flags": {"over_temp": True}}
+
+
 # ── impulse load excluded from light platform ─────────────────────────────────
 
 

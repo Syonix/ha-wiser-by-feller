@@ -99,10 +99,23 @@ class WiserEntity(CoordinatorEntity["WiserCoordinator"]):
         )
         c_fw = c_data.get("fw_version")
         a_fw = a_data.get("fw_version")
-        if c_fw and a_fw and c_fw != a_fw:
-            firmware: str | None = f"{c_fw} (Controls) / {a_fw} (Actuator)"
+        fw_versions = self.coordinator.firmware_versions or {}
+        c_fw_id = str(c_data.get("fw_id") or "")
+        a_fw_id = str(a_data.get("fw_id") or "")
+        c_ver = (
+            str(fw_versions.get(c_fw_id) or c_fw)
+            if (c_fw_id in fw_versions or c_fw)
+            else None
+        )
+        a_ver = (
+            str(fw_versions.get(a_fw_id) or a_fw)
+            if (a_fw_id in fw_versions or a_fw)
+            else None
+        )
+        if c_ver and a_ver and c_ver != a_ver:
+            firmware: str | None = f"{c_ver} (Controls) / {a_ver} (Actuator)"
         else:
-            firmware = a_fw or c_fw
+            firmware = a_ver or c_ver
         area = None if self._room is None else self._room.get("name")
         info = DeviceInfo(
             identifiers={

@@ -244,3 +244,21 @@ def test_hvac_group_update_handles_missing_state_key():
 
     entity._handle_coordinator_update()
     entity.async_write_ha_state.assert_called_once()
+
+
+def test_hvac_group_extra_state_attributes():
+    """extra_state_attributes exposes boost, offset, noise, remote_controlled, output_on."""
+    group = _make_hvac_group()
+    group.boost_temperature = 1.5
+    group.offset_temperature = -0.5
+    flags = {"noise": True, "remote_controlled": False, "output_on": True}
+    group.flag = MagicMock(side_effect=flags.get)
+    entity = WiserHvacGroupEntity(_make_coordinator(), group, _make_thermostat(), None)
+
+    assert entity.extra_state_attributes == {
+        "boost_temperature": 1.5,
+        "offset_temperature": -0.5,
+        "noise": True,
+        "remote_controlled": False,
+        "output_on": True,
+    }

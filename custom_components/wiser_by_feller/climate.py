@@ -196,6 +196,18 @@ class WiserHvacGroupEntity(WiserHvacGroupDeviceEntity, WiserEntity, ClimateEntit
         return None
 
     @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return diagnostic HVAC attributes."""
+        attrs: dict[str, Any] = {
+            "boost_temperature": self._hvac_group.boost_temperature,
+            "offset_temperature": self._hvac_group.offset_temperature,
+            "noise": self._hvac_group.flag("noise"),
+            "remote_controlled": self._hvac_group.flag("remote_controlled"),
+            "output_on": self._hvac_group.flag("output_on"),
+        }
+        return {k: v for k, v in attrs.items() if v is not None}
+
+    @property
     def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         val = self._hvac_group.ambient_temperature

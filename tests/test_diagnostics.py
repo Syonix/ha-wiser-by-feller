@@ -81,6 +81,12 @@ def _build_coordinator(entry):
         1: _make_button_with_raw(1, "000004d7"),
         2: _make_button_with_raw(2, "deadbeef"),
     }
+    coord.devices_info = {"count": 1}
+    coord.all_buttons_summary = {"total": 2, "managed": 2, "unmanaged": 0}
+    coord.group_ctrls = []
+    coord.clock_drift_seconds = 0.5
+    coord.ntp_config = {"interval": 6, "urls": [], "synced": True}
+    coord.net_state = {"mode": "sta", "password": "SHOULD_BE_REDACTED"}
     return coord
 
 
@@ -144,8 +150,15 @@ async def test_config_entry_diagnostics_includes_extra_sections(
         "jobs",
         "hvac_groups",
         "managed_buttons",
+        "devices_info",
+        "buttons_summary",
+        "group_ctrls",
+        "clock_drift_seconds",
+        "ntp_config",
+        "network_state",
     ):
         assert key in result
+    assert "SHOULD_BE_REDACTED" not in str(result["network_state"])
 
     # The coordinator meta section carries runtime/capability info and counts.
     assert "counts" in result["coordinator"]
@@ -351,6 +364,12 @@ def test_to_redact_includes_expanded_pii_fields():
         "lon",
         "title",
         "name",
+        "password",
+        "psk",
+        "secret",
+        "key",
+        "passphrase",
+        "wifi_password",
     ):
         assert field in TO_REDACT
 
