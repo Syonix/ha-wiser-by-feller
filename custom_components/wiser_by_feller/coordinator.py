@@ -1106,7 +1106,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         _LOGGER.debug("Websocket load data update received: %s", load_data)
         if self._load_states is None:
             self._load_states = {}
-        self._load_states[load_id] = load_data.get("state")
+        self._load_states[load_id] = load_data["state"]
         return True
 
     def _ws_handle_sensor(self, sensor_data: Any) -> bool:
@@ -1144,7 +1144,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         _LOGGER.debug("Websocket hvacgroup data update received: %s", hvac_data)
         if self._hvac_states is None:
             self._hvac_states = {}
-        self._hvac_states[hvac_id] = hvac_data.get("state")
+        self._hvac_states[hvac_id] = hvac_data["state"]
         return True
 
     def _ws_handle_flag(self, flag_data: Any) -> bool:

@@ -75,7 +75,7 @@ async def async_setup_entry(
     coordinator: WiserCoordinator = entry.runtime_data
 
     assert coordinator.devices is not None
-    entities = []
+    entities: list[WiserTouchDisplayNumberEntity] = []
     for device_id, config in (coordinator.touch_displays or {}).items():
         device = coordinator.devices.get(device_id)
         if device is None:
