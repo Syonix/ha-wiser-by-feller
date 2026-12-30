@@ -213,6 +213,86 @@ async def test_status_light_color_off_passes_on_supported_firmware(
     mock_coordinator.async_set_status_light.assert_awaited_once()
 
 
+async def test_status_light_schema_rejects_invalid_inputs(
+    hass, setup_integration, mock_coordinator
+):
+    """STATUS_LIGHT_SCHEMA validates channel, color, brightness bounds, and required device."""
+    # Invalid channel
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "status_light",
+            _status_light_data(hass, setup_integration, channel="9"),
+            blocking=True,
+        )
+
+    # Brightness out of range
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "status_light",
+            _status_light_data(hass, setup_integration, brightness_on=101),
+            blocking=True,
+        )
+
+    # Optional brightness_off out of range
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "status_light",
+            _status_light_data(hass, setup_integration, brightness_off=-1),
+            blocking=True,
+        )
+
+    # Invalid RGB color
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "status_light",
+            _status_light_data(hass, setup_integration, color=[256, 0, 0]),
+            blocking=True,
+        )
+
+    # Invalid optional color_off
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "status_light",
+            _status_light_data(hass, setup_integration, color_off=[0, 0]),
+            blocking=True,
+        )
+
+    # Missing required device
+    data = _status_light_data(hass, setup_integration)
+    del data["device"]
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "status_light",
+            data,
+            blocking=True,
+        )
+
+    mock_coordinator.async_set_status_light.assert_not_awaited()
+
+
+async def test_status_light_schema_coerces_int_channel_and_optional_defaults(
+    hass, setup_integration, mock_coordinator
+):
+    """STATUS_LIGHT_SCHEMA accepts integer channel and applies schema defaults."""
+    data = _status_light_data(hass, setup_integration)
+    data["channel"] = 2
+    del data["color"]
+    del data["brightness_on"]
+
+    await hass.services.async_call(DOMAIN, "status_light", data, blocking=True)
+
+    call = mock_coordinator.async_set_status_light.await_args.args[0]
+    assert call.data["channel"] == "2"
+    assert call.data["color"] == (26, 188, 242)
+    assert call.data["brightness_on"] == 100
+
+
 # ── gateway registration ──────────────────────────────────────────────────────
 
 
@@ -326,11 +406,42 @@ async def test_remove_stale_devices_keeps_known_load(
 
 
 async def test_unload_entry_calls_ws_close(hass, setup_integration, mock_coordinator):
-    """async_unload_entry calls coordinator.ws_close() to shut down WebSocket."""
+    """async_unload_entry unloads platforms before calling coordinator.ws_close()."""
     entry = setup_integration
-    await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
-    mock_coordinator.ws_close.assert_called_once()
+    order: list[str] = []
+    original_unload = hass.config_entries.async_unload_platforms
+
+    async def _tracked_unload(*args, **kwargs):
+        order.append("unload_platforms")
+        return await original_unload(*args, **kwargs)
+
+    async def _tracked_ws_close():
+        order.append("ws_close")
+
+    mock_coordinator.ws_close = AsyncMock(side_effect=_tracked_ws_close)
+    with patch.object(
+        hass.config_entries, "async_unload_platforms", side_effect=_tracked_unload
+    ):
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert order == ["unload_platforms", "ws_close"]
+    mock_coordinator.ws_close.assert_awaited_once()
+
+
+async def test_unload_entry_skips_ws_close_when_platform_unload_fails(
+    hass, setup_integration, mock_coordinator
+):
+    """When platform unloading fails, the WebSocket remains open."""
+    entry = setup_integration
+    with patch.object(
+        hass.config_entries, "async_unload_platforms", AsyncMock(return_value=False)
+    ):
+        result = await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert result is False
+    mock_coordinator.ws_close.assert_not_awaited()
 
 
 async def test_unload_entry_keeps_services(hass, setup_integration):

@@ -336,8 +336,14 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
 
         try:
             config = await self._api.async_get_device_config(wdevice)
-            await self._api.async_set_device_input_config(config["id"], channel, data)
-            await self._api.async_apply_device_config(config["id"])
+            try:
+                await self._api.async_set_device_input_config(
+                    config["id"], channel, data
+                )
+                await self._api.async_apply_device_config(config["id"])
+            except Exception:
+                await self._api.async_discard_device_config(config["id"])
+                raise
         except UnsuccessfulRequest as err:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -1219,9 +1225,10 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         extra_log_attrs: list[str] | None = None,
     ) -> None:
         """Create or delete HA issues for items with unknown types."""
+        base_type = Sensor if kind == "sensor" else Load
         for item in items:
             issue_id = self._issue_id(f"unknown_{kind}_type_{item.id}")
-            if type(item) is Load:
+            if type(item) is base_type:
                 extra_str = ""
                 if extra_log_attrs:
                     extra_str = (
