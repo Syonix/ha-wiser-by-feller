@@ -19,10 +19,10 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import DOMAIN, MANUFACTURER
 from .coordinator import WiserConfigEntry, WiserCoordinator
-from .entity import device_identifier
-from .util import gateway_identifier
+from .entity import device_identifier, set_via_gateway
+from .util import gateway_identifier, resolve_device_name
 
 PARALLEL_UPDATES = 0
 _LOGGER = logging.getLogger(__name__)
@@ -114,9 +114,41 @@ class WiserButtonEventEntity(CoordinatorEntity["WiserCoordinator"], EventEntity)
         )
         if device is not None:
             identifier = device_identifier(coordinator, device)
+            if device.id is not None and device.id in coordinator.assigned_thermostats:
+                hvac_group = (coordinator.hvac_groups or {}).get(
+                    coordinator.assigned_thermostats[device.id]
+                )
+                device_name = (
+                    hvac_group.name
+                    if hvac_group is not None
+                    else resolve_device_name(device, None, None)
+                )
+            else:
+                loads = [
+                    load
+                    for load in (coordinator.loads or {}).values()
+                    if load.device == device.id
+                ]
+                primary_load = (
+                    min(loads, key=lambda load: load.channel) if loads else None
+                )
+                room_id = primary_load.room if primary_load is not None else None
+                room = (
+                    (coordinator.rooms or {}).get(room_id)
+                    if room_id is not None
+                    else None
+                )
+                device_name = resolve_device_name(device, room, primary_load)
+            info = DeviceInfo(
+                identifiers={(DOMAIN, identifier)},
+                name=device_name,
+                manufacturer=MANUFACTURER,
+                serial_number=device.combined_serial_number,
+            )
+            set_via_gateway(info, coordinator)
+            self._attr_device_info = info
         else:
-            identifier = gw_id
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, identifier)})
+            self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, gw_id)})
 
     async def async_added_to_hass(self) -> None:
         """Subscribe to WebSocket button events when added to Home Assistant."""

@@ -25,9 +25,18 @@ def _make_button(button_id: int = 53, device: str = "000004d7", channel: int = 0
     return button
 
 
-def _make_device(device_id: str = "000004d7"):
+def _make_device(
+    device_id: str = "000004d7",
+    name: str = "Test Button",
+    serial: str = "DEV_SERIAL_1",
+):
     device = MagicMock()
     device.id = device_id
+    device.c = {"comm_name": name, "comm_ref": "3406.A", "fw_version": "0x00500a28"}
+    device.a = {"comm_name": name, "comm_ref": "3406.A", "fw_version": "0x00500a28"}
+    device.c_name = name
+    device.a_name = name
+    device.combined_serial_number = serial
     return device
 
 
@@ -41,6 +50,7 @@ async def test_event_setup_creates_entities_for_managed_buttons(
     mock_coordinator.devices = {"000004d7": _make_device("000004d7")}
     mock_coordinator.loads = {}
     mock_coordinator.assigned_thermostats = {}
+    mock_coordinator.gateway_device_id = None
     mock_coordinator.config_entry = mock_config_entry
     entry = MagicMock(runtime_data=mock_coordinator)
     added = []
@@ -58,6 +68,9 @@ async def test_event_setup_creates_entities_for_managed_buttons(
     ]
     assert "long_press" not in BUTTON_EVENT_TYPES
     assert (DOMAIN, "000004d7") in added[0].device_info.identifiers
+    assert added[0].device_info.name == "Test Button"
+    assert added[0].device_info.manufacturer == "Feller by Schneider Electric"
+    assert added[0].device_info.serial_number == "DEV_SERIAL_1"
     assert (DOMAIN, mock_coordinator.gateway.combined_serial_number) in added[
         1
     ].device_info.identifiers
