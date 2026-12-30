@@ -8,6 +8,7 @@ from custom_components.wiser_by_feller.util import (
     cover_tilt_to_wiser,
     format_button_inputs,
     hex_to_rbg_tuple,
+    hex_to_rgb_tuple,
     resolve_button_inputs,
     resolve_device_name,
     rgb_tuple_to_hex,
@@ -79,7 +80,7 @@ def test_cover_position_non_inverted_round_trip():
 
 def test_cover_tilt_round_trip():
     """Round-trip tilt conversion preserves value at boundary points 0 and 100."""
-    # cover_tilt_to_wiser uses int(ha/100*9) → only 0 and 100 survive losslessly
+    # cover_tilt_to_wiser uses round(ha/100*9)
     for ha_val in (0, 100):
         result = wiser_to_cover_tilt(cover_tilt_to_wiser(ha_val))
         assert result == ha_val
@@ -90,10 +91,21 @@ def test_cover_tilt_none():
     assert wiser_to_cover_tilt(None) is None
 
 
+def test_util_conversions_use_rounding():
+    """Brightness, position, and tilt conversions round instead of truncating."""
+    assert wiser_to_brightness(5000) == 128
+    assert brightness_to_wiser(128) == 5020
+    assert wiser_to_cover_position(199) == 98
+    assert wiser_to_cover_tilt(5) == 56
+    assert cover_tilt_to_wiser(50) == 4
+    assert cover_tilt_to_wiser(60) == 5
+
+
 def test_hex_to_rgb_tuple():
     """Hex color string is correctly parsed into an RGB tuple."""
-    assert hex_to_rbg_tuple("#ff0000") == (255, 0, 0)
-    assert hex_to_rbg_tuple("#1abcf2") == (0x1A, 0xBC, 0xF2)
+    assert hex_to_rgb_tuple("#ff0000") == (255, 0, 0)
+    assert hex_to_rgb_tuple("#1abcf2") == (0x1A, 0xBC, 0xF2)
+    assert hex_to_rbg_tuple is hex_to_rgb_tuple
 
 
 def test_rgb_tuple_to_hex():

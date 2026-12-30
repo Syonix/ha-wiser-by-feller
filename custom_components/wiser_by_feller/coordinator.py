@@ -106,7 +106,10 @@ class WiserData:
 
 def get_unique_id(device: Device, load: Load | None) -> str:
     """Return a unique id for a given device / load combination."""
-    return device.id if load is None else f"{load.device}_{load.channel}"
+    if load is not None:
+        return f"{load.device}_{load.channel}"
+    assert device.id is not None
+    return device.id
 
 
 class WiserCoordinator(DataUpdateCoordinator[WiserData]):
@@ -161,7 +164,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         self._device_config_locks: dict[str, asyncio.Lock] = {}
         self._hvac_config_locks: dict[int, asyncio.Lock] = {}
         self._last_diagnostic_poll: float | None = None
-        self._findme_button_future: asyncio.Future | None = None
+        self._findme_button_future: asyncio.Future[Any] | None = None
         self._database_hash: str | None = None
         self._last_updater_event: dict[str, Any] | None = None
         self._topology_refresh_task: asyncio.Task[None] | None = None
@@ -224,7 +227,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         return self._hvac_states
 
     @property
-    def states(self) -> dict[int, dict] | None:
+    def states(self) -> dict[int, dict[str, Any]] | None:
         """Combined read-only view of partitioned states for backwards compatibility."""
         if (
             self._load_states is None
@@ -287,20 +290,21 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
 
         This should be the only device having WLAN functionality within the same K+ network.
         """
-        return self._gateway
+        gw: Device | None = self._gateway
+        return gw
 
     @property
-    def gateway_info(self) -> dict | None:
+    def gateway_info(self) -> dict[str, Any] | None:
         """A dict debug information of the Wiser device that acts as µGateway in the connected network."""
         return self._gateway_info
 
     @property
-    def rooms(self) -> dict[int, dict] | None:
+    def rooms(self) -> dict[int, dict[str, Any]] | None:
         """A list of rooms configured in the Wiser by Feller ecosystem (Wiser eSetup app or Wiser Home app)."""
         return self._rooms
 
     @property
-    def system_health(self) -> dict | None:
+    def system_health(self) -> dict[str, Any] | None:
         """A dict containing system health information of the connected µGateway."""
         return self._system_health
 
@@ -478,13 +482,16 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         buttons = await self._api.async_get_managed_buttons()
         self._managed_buttons = {btn.id: btn for btn in buttons if btn.id is not None}
 
-    async def async_find_button(self) -> dict:
+    async def async_find_button(self) -> dict[str, Any]:
         """Activate find-me mode and wait for a physical button press."""
         if (
             self._findme_button_future is not None
             and not self._findme_button_future.done()
         ):
-            raise ServiceValidationError("Find button operation already in progress")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="find_button_in_progress",
+            )
 
         loop = asyncio.get_running_loop()
         future = loop.create_future()
@@ -500,7 +507,8 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
             result = await asyncio.wait_for(future, timeout=120)
         except asyncio.TimeoutError as err:
             raise ServiceValidationError(
-                "No button was pressed within 2 minutes. Find-me mode cancelled."
+                translation_domain=DOMAIN,
+                translation_key="find_button_timeout",
             ) from err
         finally:
             self._findme_button_future = None
@@ -649,7 +657,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
 
     async def async_assign_scene_flag(
         self, job_id: int, flag_id: int, value: bool
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         """Assign a system flag value to a scene job on the µGateway.
 
         Smart buttons triggering the job light their frontset LED with the
@@ -673,7 +681,9 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         await self.async_update_jobs()
         return updated.flag_values
 
-    async def async_unassign_scene_flag(self, job_id: int, flag_id: int) -> list[dict]:
+    async def async_unassign_scene_flag(
+        self, job_id: int, flag_id: int
+    ) -> list[dict[str, Any]]:
         """Remove a system flag assignment from a scene job on the µGateway."""
         try:
             job = await self._api.async_get_job(job_id)
@@ -711,9 +721,9 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         self.async_set_updated_data(self._build_wiser_data())
         return deleted
 
-    def resolve_managed_button_fields(self, button_id: int) -> dict:
+    def resolve_managed_button_fields(self, button_id: int) -> dict[str, Any]:
         """Return structured display fields for a managed button."""
-        empty: dict = {
+        empty: dict[str, Any] = {
             "room_name": None,
             "device_name": None,
             "scene_name": None,
@@ -941,7 +951,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
                         err,
                     )
 
-    def _handle_ws_system_event(self, data: dict) -> bool:
+    def _handle_ws_system_event(self, data: dict[str, Any]) -> bool:
         """Handle database_hash and updater WS events. Return True if handled."""
         if "database_hash" in data:
             new_hash = data["database_hash"]
@@ -1004,11 +1014,17 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
                 new_touch_displays = await self._fetch_touch_displays(new_devices)
 
             async with asyncio.timeout(10):
-                new_jobs = {job.id: job for job in await self._api.async_get_jobs()}
+                new_jobs = {
+                    job.id: job
+                    for job in await self._api.async_get_jobs()
+                    if job.id is not None
+                }
 
             async with asyncio.timeout(10):
                 new_scenes = {
-                    scene.id: scene for scene in await self._api.async_get_scenes()
+                    scene.id: scene
+                    for scene in await self._api.async_get_scenes()
+                    if scene.id is not None
                 }
 
             async with asyncio.timeout(10):
@@ -1019,7 +1035,9 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
             if self.gateway_supports_sensors:
                 async with asyncio.timeout(10):
                     raw_sensors = await self._api.async_get_sensors()
-                new_sensors = {sensor.id: sensor for sensor in raw_sensors}
+                new_sensors = {
+                    sensor.id: sensor for sensor in raw_sensors if sensor.id is not None
+                }
 
             new_hvac_groups: dict[int, HvacGroup] | None = None
             new_assigned_thermostats: dict[str, int] = {}
@@ -1106,7 +1124,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         _LOGGER.debug("Websocket load data update received: %s", load_data)
         if self._load_states is None:
             self._load_states = {}
-        self._load_states[load_id] = load_data.get("state")
+        self._load_states[load_id] = load_data["state"]
         return True
 
     def _ws_handle_sensor(self, sensor_data: Any) -> bool:
@@ -1144,7 +1162,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         _LOGGER.debug("Websocket hvacgroup data update received: %s", hvac_data)
         if self._hvac_states is None:
             self._hvac_states = {}
-        self._hvac_states[hvac_id] = hvac_data.get("state")
+        self._hvac_states[hvac_id] = hvac_data["state"]
         return True
 
     def _ws_handle_flag(self, flag_data: Any) -> bool:
@@ -1215,7 +1233,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
                 },
             )
 
-    def ws_update_data(self, data: dict) -> None:
+    def ws_update_data(self, data: dict[str, Any]) -> None:
         """Process websocket data update."""
         if not isinstance(data, dict):
             _LOGGER.debug("Ignoring non-dict websocket payload: %s", data)
@@ -1282,7 +1300,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         """Fetch and validate detailed device information without mutating caches."""
         result: dict[str, Device] = {}
         serials: dict[str, str] = {}
-        gateway = self._gateway
+        gateway: Device | None = self._gateway
         validation_failed = False
 
         _LOGGER.debug(
@@ -1301,8 +1319,10 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
                 self._issue_id(f"missing_device_data_{device.id or 'unknown'}"),
             )
 
-            result[device.id] = device
-            serials[device.combined_serial_number] = device.id
+            if device.id is not None:
+                result[device.id] = device
+                if device.combined_serial_number is not None:
+                    serials[device.combined_serial_number] = device.id
 
             comm_ref = device.c.get("comm_ref") if isinstance(device.c, dict) else None
             info = parse_wiser_device_ref_c(comm_ref) if comm_ref else {}
@@ -1316,8 +1336,8 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
                     translation_domain=DOMAIN,
                     translation_key="multiple_wlan_devices",
                     translation_placeholders={
-                        "first": gateway.combined_serial_number,
-                        "second": device.combined_serial_number,
+                        "first": str(gateway.combined_serial_number),
+                        "second": str(device.combined_serial_number),
                     },
                 )
 
@@ -1342,7 +1362,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         self._device_ids_by_serial = serials
         self._gateway = gateway
 
-    def validate_device_data(self, device: Device):
+    def validate_device_data(self, device: Device) -> None:
         """Validate API response for critical object keys."""
         if self._options.get(OPTIONS_ALLOW_MISSING_GATEWAY_DATA, False) is True:
             return
@@ -1389,8 +1409,8 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         dict[int, dict[str, Any]],
     ]:
         """Fetch partitioned load, sensor, and HVAC group states."""
-        loads = {
-            load["id"]: load.get("state")
+        loads: dict[int, dict[str, Any]] = {
+            int(load["id"]): load.get("state") or {}
             for load in await self._api.async_get_loads_state()
             if load.get("id") is not None
         }
@@ -1400,13 +1420,17 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
                 if prefetched_sensors is not None
                 else await self._api.async_get_sensors()
             )
-            sensors = {sensor.id: sensor.raw_data for sensor in sensor_list}
+            sensors: dict[int, dict[str, Any]] = {
+                sensor.id: sensor.raw_data
+                for sensor in sensor_list
+                if sensor.id is not None
+            }
         else:
             sensors = {}
 
-        hvac_groups = (
+        hvac_groups: dict[int, dict[str, Any]] = (
             {
-                group["id"]: group["state"]
+                int(group["id"]): group["state"]
                 for group in await self._api.async_get_hvac_group_states()
                 if group.get("id") is not None and "state" in group
             }
@@ -1430,18 +1454,28 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
     async def async_update_jobs(self) -> None:
         """Update Wiser jobs from µGateway."""
         _LOGGER.debug("Attempting to update jobs from µGateway...")
-        self._jobs = {job.id: job for job in await self._api.async_get_jobs()}
+        self._jobs = {
+            job.id: job
+            for job in await self._api.async_get_jobs()
+            if job.id is not None
+        }
 
     async def async_update_scenes(self) -> None:
         """Update Wiser scenes from µGateway."""
         _LOGGER.debug("Attempting to update scenes from µGateway...")
-        self._scenes = {scene.id: scene for scene in await self._api.async_get_scenes()}
+        self._scenes = {
+            scene.id: scene
+            for scene in await self._api.async_get_scenes()
+            if scene.id is not None
+        }
 
     async def async_update_sensors(self) -> list[Sensor]:
         """Update Wiser sensors from µGateway and return the fetched list."""
         _LOGGER.debug("Attempting to update sensors from µGateway...")
         sensors = await self._api.async_get_sensors()
-        self._sensors = {sensor.id: sensor for sensor in sensors}
+        self._sensors = {
+            sensor.id: sensor for sensor in sensors if sensor.id is not None
+        }
         self._sync_unknown_type_issues(sensors, "sensor")
         return sensors
 
@@ -1531,7 +1565,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         _LOGGER.debug("Attempting to update touch display configuration...")
         result: dict[str, dict[str, Any]] = {}
         for device in devices.values():
-            if not is_self_describing_front(device):
+            if device.id is None or not is_self_describing_front(device):
                 continue
             try:
                 async with self._get_device_config_lock(device.id):
@@ -1559,7 +1593,9 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         """
         self._touch_displays = await self._fetch_touch_displays(self._devices or {})
 
-    async def async_set_touch_display(self, device_id: str, data: dict) -> None:
+    async def async_set_touch_display(
+        self, device_id: str, data: dict[str, Any]
+    ) -> None:
         """Change touch display settings of a device and apply them."""
         try:
             async with self._get_device_config_lock(device_id):
@@ -1706,7 +1742,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
 
     def _sync_unknown_type_issues(
         self,
-        items: list,
+        items: list[Any],
         kind: str,
         extra_log_attrs: list[str] | None = None,
     ) -> None:

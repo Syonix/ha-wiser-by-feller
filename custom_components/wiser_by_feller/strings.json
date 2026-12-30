@@ -1,0 +1,602 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Connect Wiser by Feller µGateway",
+        "description": "Enter the IP address of your µGateway and click submit. The buttons should start to flash pink and purple. Press any of the flashing buttons on the µGateway within 30 seconds to connect your Home Assistant instance. After that, depending on the amount and generation of devices in your Wiser network, the initial setup can take up to two minutes.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "import_user": "Import config from"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of your µGateway.",
+          "username": "The username to be used for the API. You can enter anything, however only one connection per username is possible. If you have multiple instances, use unique usernames.",
+          "import_user": "The user to import existing Wiser configuration from (like scenes, rooms and load names). If you don't have any other systems using the API, you can choose between 'installer' (Wiser eSetup app) and 'admin' (Wiser Home app)."
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Wiser by Feller µGateway",
+        "description": "Update the connection details for your µGateway. Press any flashing button on the device within 30 seconds to reconnect.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "import_user": "Import config from"
+        },
+        "data_description": {
+          "host": "The new hostname or IP address of your µGateway.",
+          "username": "The username to be used for the API.",
+          "import_user": "The user to import existing Wiser configuration from."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reconnect Wiser by Feller µGateway",
+        "description": "Enter the IP address of your µGateway and click submit. The buttons should start to flash pink and purple. Press any of the flashing buttons on the µGateway within 30 seconds to connect your Home Assistant instance.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "import_user": "Import config from"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of your µGateway.",
+          "username": "The username to be used for the API. You can enter anything, however only one connection per username is possible. If you have multiple instances, use unique usernames.",
+          "import_user": "The user to import existing Wiser configuration from (like scenes, rooms and load names). If you don't have any other systems using the API, you can choose between 'installer' (Wiser eSetup app) and 'admin' (Wiser Home app)."
+        }
+      }
+    },
+    "abort": {
+      "all_configured": "All Wiser µGateways are already configured",
+      "already_configured": "Device is already configured",
+      "already_in_progress": "Configuration flow is already in progress",
+      "no_gateways": "No Wiser µGateways discovered",
+      "not_wiser_gateway": "The device you're trying to connect to is not a Wiser µGateway. Are you sure you've entered the correct hostname or IP?",
+      "wrong_device": "The device at the new address has a different serial number. Use this flow only to update the address of the same µGateway."
+    },
+    "error": {
+      "cannot_connect": "Failed to connect",
+      "invalid_auth": "Authentication failed",
+      "invalid_import_user": "Could not import information from this user. If you never connected to your system, use user 'installer' instead of 'admin'.",
+      "discover_timeout": "Unable to discover Wiser µGateways",
+      "invalid_host": "Invalid hostname or IP address",
+      "linking": "Unexpected error",
+      "register_failed": "Failed to register, please try again",
+      "unknown": "Unexpected error",
+      "connection_timeout": "Connection timeout while trying to connect. Please check if the hostname or IP is accessible.",
+      "no_site_info": "The API returned the error 'no site info'. This means your system has not been finalized yet. Please review the FAQ section of the integration for more information."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "allow_missing_gateway_data": "Allow missing µGateway data"
+        },
+        "data_description": {
+          "allow_missing_gateway_data": "By default, the setup fails if fields like `fw_version` or `serial_nr` are missing for devices in the API response. Enable this option for debug purposes to disable the check. WARNING: Use with caution, this can affect entity IDs and functionality!"
+        }
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "unnamed_flag": {
+        "name": "Unnamed Flag"
+      },
+      "touch_lock": {
+        "name": "Touch lock"
+      },
+      "co2_wakeup": {
+        "name": "Wake display on CO₂ warning"
+      }
+    },
+    "button": {
+      "identify": {
+        "name": "Identify"
+      }
+    },
+    "sensor": {
+      "rssi": {
+        "name": "RSSI"
+      },
+      "hail": {
+        "name": "Hail",
+        "state": {
+          "on": "Hail detected",
+          "off": "No hail"
+        }
+      },
+      "rain": {
+        "name": "Rain",
+        "state": {
+          "on": "Rain detected",
+          "off": "No rain"
+        }
+      },
+      "ntc_temperature": {
+        "name": "NTC temperature"
+      },
+      "firmware_deployment": {
+        "name": "Firmware deployment",
+        "state": {
+          "idle": "Idle",
+          "deploying": "Deploying"
+        },
+        "state_attributes": {
+          "started": {
+            "name": "Started"
+          },
+          "estimated_end": {
+            "name": "Estimated end"
+          },
+          "estimated_duration_minutes": {
+            "name": "Estimated duration (minutes)"
+          },
+          "firmware": {
+            "name": "Firmware"
+          }
+        }
+      },
+      "last_reboot": {
+        "name": "Last Reboot"
+      },
+      "flash_free": {
+        "name": "Flash Free"
+      },
+      "flash_size": {
+        "name": "Flash Size"
+      },
+      "mem_size": {
+        "name": "Memory Size"
+      },
+      "mem_free": {
+        "name": "Memory Free"
+      },
+      "core_temp": {
+        "name": "Core Temperature"
+      },
+      "wlan_resets": {
+        "name": "WLAN Resets"
+      },
+      "max_tasks": {
+        "name": "Max Tasks"
+      },
+      "wlan_rssi": {
+        "name": "WLAN RSSI"
+      },
+      "reboot_cause": {
+        "name": "Reboot Cause"
+      },
+      "sockets": {
+        "name": "Sockets"
+      }
+    },
+    "update": {
+      "firmware": {
+        "name": "Firmware"
+      }
+    },
+    "select": {
+      "release_channel": {
+        "name": "Firmware release channel",
+        "state": {
+          "official": "Official",
+          "preview": "Preview"
+        }
+      },
+      "hvac_operation": {
+        "name": "Heating/cooling",
+        "state": {
+          "heating_and_cooling": "Heating and cooling",
+          "heating_only": "Heating only",
+          "cooling_only": "Cooling only"
+        }
+      }
+    },
+    "number": {
+      "backlight_brightness": {
+        "name": "Display brightness"
+      },
+      "backlight_timeout": {
+        "name": "Display timeout"
+      },
+      "yellow_co2_warn_level": {
+        "name": "CO₂ warning level"
+      },
+      "red_co2_warn_level": {
+        "name": "CO₂ alarm level"
+      }
+    },
+    "binary_sensor": {
+      "fault": {
+        "name": "Fault"
+      }
+    }
+  },
+  "selector": {
+    "select_channel": {
+      "options": {
+        "0": "Channel 0 (first button)",
+        "1": "Channel 1 (second button)",
+        "2": "Channel 2 (third button)",
+        "3": "Channel 3 (fourth button)"
+      }
+    },
+    "select_led_index": {
+      "options": {
+        "0": "Primary (up / plus half of a rocker)",
+        "1": "Secondary (down / minus half of a rocker)"
+      }
+    }
+  },
+  "issues": {
+    "missing_device_data": {
+      "title": "Incomplete device data for device {device_id}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Incomplete device data",
+            "description": "The µGateway returned incomplete data for device **{device_id}** (missing fields like serial number or firmware version). This can cause non-unique device identifiers and has been documented in [Feller-AG/wiser-api#43]({feller_issue_url}). The integration has been paused to prevent data corruption.\n\nThe fix asks the µGateway to re-read the device and then reloads the integration. Click **Next** to review the fix, or close this dialog to do nothing.",
+            "submit": "Next"
+          },
+          "confirm": {
+            "title": "Refresh device data",
+            "description": "Click **Fix** to request a property refresh for device **{device_id}** from the µGateway. This can take a few seconds. The integration will reload automatically if the refresh succeeds.\n\nIf this fix does not work (e.g. with pre-production devices), you can enable the **Allow missing µGateway data** option in the integration settings to bypass this check. This can have unintended side-effects, so only do this if you know what you are doing.",
+            "submit": "Fix"
+          },
+          "reload": {
+            "title": "Incomplete device data",
+            "description": "The µGateway returned incomplete data for device **{device_id}** (missing fields like serial number or firmware version), which can cause non-unique device identifiers. See [issue #48]({integration_issue_url}) and [Feller-AG/wiser-api#43]({feller_issue_url}) for details.\n\nYour µGateway firmware is older than **6.0.40**, so the integration cannot trigger an automatic data refresh. To resolve this, try one of the following:\n\n- **Update the µGateway firmware** to 6.0.40 or newer, then reopen this repair to use the automatic fix.\n- **Power-cycle the affected device** so the µGateway re-reads its data.\n- Enable **Allow missing µGateway data** in the integration settings to bypass this check (only if you know what you are doing).\n\nAfter trying one of the above, click **Reload** to reload the integration and re-check the device data.",
+            "submit": "Reload"
+          }
+        },
+        "error": {
+          "refresh_failed": "The µGateway did not accept the refresh request. Please try again or check µGateway connectivity.",
+          "reload_failed": "The refresh request was sent, but the µGateway still reports incomplete data. The issue may have reappeared. Please try again or check the µGateway.",
+          "reload_failed_legacy": "The device data is still incomplete after reloading. Update the µGateway firmware to 6.0.40 or newer, power-cycle the affected device, or enable the \"Allow missing µGateway data\" option in the integration settings."
+        },
+        "abort": {
+          "missing_data": "Repair metadata is incomplete — cannot determine which device to fix.",
+          "entry_not_found": "The µGateway configuration entry was not found.",
+          "no_coordinator": "The µGateway coordinator is not available."
+        }
+      }
+    },
+    "unknown_load_type": {
+      "title": "Unknown load type \"{item_type}\" on load {item_id}",
+      "description": "Load \"{item_name}\" (ID: {item_id}) has an unknown type \"{item_type}\" and is not supported by this integration. It will be ignored until support is added.\n\nIf you are using pre-production devices, please report this load type to the integration maintainers so it can be added."
+    },
+    "unknown_sensor_type": {
+      "title": "Unknown sensor type \"{item_type}\" on sensor {item_id}",
+      "description": "Sensor \"{item_name}\" (ID: {item_id}) has an unknown type \"{item_type}\" and is not supported by this integration. It will be ignored until support is added.\n\nIf you are using pre-production devices, please report this sensor type to the integration maintainers so it can be added."
+    },
+    "device_fault_over_temperature": {
+      "title": "Over-temperature on {name}",
+      "description": "The device reports an over-temperature on the output of **{name}**. Check that the device is not overloaded and has enough ventilation."
+    },
+    "device_fault_over_current": {
+      "title": "Over-current on {name}",
+      "description": "The device reports an over-current on the output of **{name}**. Check the connected load and wiring for overload or a short."
+    },
+    "device_fault_rx_error": {
+      "title": "DALI communication error on {name}",
+      "description": "The DALI interface of **{name}** cannot communicate with the connected control gear. Check the DALI bus wiring and the connected drivers."
+    },
+    "device_fault_short_circuit": {
+      "title": "Short circuit on {name}",
+      "description": "The device reports a short circuit on the DALI bus of **{name}**. Check the DALI bus wiring."
+    },
+    "device_fault_timeout": {
+      "title": "Motor timeout on {name}",
+      "description": "The motor of **{name}** did not reach its end position in time. Check the blind or shutter for obstructions and recalibrate it if needed."
+    },
+    "device_fault_under_current": {
+      "title": "Motor under-current on {name}",
+      "description": "The device detects no or too little current on the motor output of **{name}**. Check that the motor is connected."
+    },
+    "device_fault_sensor_error": {
+      "title": "Sensor error on {name}",
+      "description": "The temperature sensor of **{name}** reports an error. Check the sensor connection."
+    },
+    "device_fault_valve_error": {
+      "title": "Valve error on {name}",
+      "description": "The valve output of **{name}** reports an error. Check the connected valve actuator and wiring."
+    }
+  },
+  "exceptions": {
+    "device_not_found": {
+      "message": "Device {device_id} was not found."
+    },
+    "invalid_channel": {
+      "message": "Channel {channel} is not a button on this device. Available channels: {channels}."
+    },
+    "status_light_failed": {
+      "message": "Failed to set status light: {error}"
+    },
+    "unexpected_gateway_result": {
+      "message": "Unexpected response from the µGateway: {error}"
+    },
+    "multiple_wlan_devices": {
+      "message": "Multiple WLAN devices (gateways) found in the same K+ network: {first} and {second}. Only one µGateway per network is supported."
+    },
+    "no_gateway_loaded": {
+      "message": "No Wiser µGateway is currently loaded."
+    },
+    "specify_gateway": {
+      "message": "Multiple µGateways are configured. Select which one in the µGateway field."
+    },
+    "unmanaged_button": {
+      "message": "This button is not registered on the µGateway (device {device}, channel {channel}). Register it with the register_button service, or rerun Find Button with 'Register unmanaged button' enabled. See the LED Control documentation for more information: {led_docs_url}"
+    },
+    "button_register_failed": {
+      "message": "Failed to register button: {error}"
+    },
+    "button_unregister_failed": {
+      "message": "Failed to unregister button: {error}"
+    },
+    "firmware_too_old": {
+      "message": "This feature requires µGateway firmware {min_version} or newer. Your gateway is running {current_version}."
+    },
+    "device_firmware_too_old": {
+      "message": "The µGateway accepted the request, but the physical button device is running firmware that is too old to support LED override. This is the firmware of the button/secondary control unit itself, not the µGateway. Update the affected device's firmware using the Wiser Home or eSetup app, then try again."
+    },
+    "system_flag_create_failed": {
+      "message": "Failed to create system flag: {error}"
+    },
+    "system_flag_update_failed": {
+      "message": "Failed to update system flag: {error}"
+    },
+    "system_flag_delete_failed": {
+      "message": "Failed to delete system flag: {error}"
+    },
+    "not_a_system_flag": {
+      "message": "{entity_id} is not a Wiser system flag switch."
+    },
+    "not_a_wiser_scene": {
+      "message": "{entity_id} is not a Wiser scene."
+    },
+    "not_same_gateway": {
+      "message": "The scene and the system flag must belong to the same µGateway."
+    },
+    "scene_flag_assign_failed": {
+      "message": "Failed to assign the system flag to the scene: {error}"
+    },
+    "scene_flag_unassign_failed": {
+      "message": "Failed to remove the system flag assignment from the scene: {error}"
+    },
+    "scene_flag_not_assigned": {
+      "message": "This system flag is not assigned to the scene."
+    },
+    "no_firmware_update": {
+      "message": "There is no deployed firmware update to install."
+    },
+    "firmware_install_failed": {
+      "message": "The µGateway refused to install the firmware update: {error}"
+    },
+    "firmware_install_timeout": {
+      "message": "The firmware installation did not finish within 30 minutes. Check the µGateway web interface for its status."
+    },
+    "release_channel_failed": {
+      "message": "The µGateway refused to change the release channel: {error}"
+    },
+    "touch_display_failed": {
+      "message": "Unable to change the touch display settings: {error}"
+    },
+    "hvac_operation_failed": {
+      "message": "Unable to change the heating/cooling operation: {error}"
+    },
+    "button_led_failed": {
+      "message": "Failed to control button LED override: {error}"
+    },
+    "find_button_in_progress": {
+      "message": "Find button operation already in progress."
+    },
+    "find_button_timeout": {
+      "message": "No button was pressed within 2 minutes. Find-me mode cancelled."
+    }
+  },
+  "services": {
+    "status_light": {
+      "name": "Configure status light",
+      "description": "Configure the status light color and brightness for a Wiser by Feller device.",
+      "fields": {
+        "device": {
+          "name": "Device",
+          "description": "The device (load or scene / secondary control unit)."
+        },
+        "color": {
+          "name": "Color",
+          "description": "The RGB color to display on the status light."
+        },
+        "color_off": {
+          "name": "Color when off",
+          "description": "The RGB color to display on the status light when the load is turned off. When unchecked, the \"Color\" value is used."
+        },
+        "channel": {
+          "name": "Channel",
+          "description": "Which button on the device to configure. Buttons are counted down the left column first, then down the right column, and a rocker (up/down) counts as a single channel. Use the Find Button action to identify a button's channel."
+        },
+        "brightness_on": {
+          "name": "Brightness when on",
+          "description": "Button illumination brightness level when the load is turned on (0–100)."
+        },
+        "brightness_off": {
+          "name": "Brightness when off",
+          "description": "Button illumination brightness level when the load is turned off (0–100). When unchecked, the \"Brightness when on\" value is used."
+        }
+      }
+    },
+    "set_button_led_override": {
+      "name": "Set Button LED Override",
+      "description": "Set a temporary LED override on a Wiser button LED.",
+      "fields": {
+        "config_entry_id": {
+          "name": "µGateway",
+          "description": "The µGateway the button belongs to. Optional with a single gateway; required when multiple are configured."
+        },
+        "button_id": {
+          "name": "Button ID",
+          "description": "Wiser button ID. Use the Find Button service to discover it."
+        },
+        "led_index": {
+          "name": "LED",
+          "description": "Which LED to control on the button."
+        },
+        "rgb_color": {
+          "name": "Color",
+          "description": "LED color."
+        },
+        "effect": {
+          "name": "Effect",
+          "description": "LED blink pattern."
+        }
+      }
+    },
+    "clear_button_led_override": {
+      "name": "Clear Button LED Override",
+      "description": "Disable the temporary LED override and return to the configured Wiser LED behavior.",
+      "fields": {
+        "config_entry_id": {
+          "name": "µGateway",
+          "description": "The µGateway the button belongs to. Optional with a single gateway; required when multiple are configured."
+        },
+        "button_id": {
+          "name": "Button ID",
+          "description": "Wiser button ID. Use the Find Button service to discover it."
+        },
+        "led_index": {
+          "name": "LED",
+          "description": "Which LED to control on the button."
+        }
+      }
+    },
+    "find_button": {
+      "name": "Find Button",
+      "description": "Activates find-me mode: all button LEDs start blinking. Press any physical button to identify it. The button ID and other information are returned.",
+      "fields": {
+        "config_entry_id": {
+          "name": "µGateway",
+          "description": "The µGateway to activate find-me mode on. Optional with a single gateway; required when multiple are configured."
+        },
+        "register_unmanaged": {
+          "name": "Register unmanaged button",
+          "description": "If the pressed button is not yet registered on the µGateway, register it automatically and return its new button ID. Requires µGateway firmware 6.0.42+. Note that button management is a beta feature of the µGateway firmware — only register buttons you actually need, as too many registered buttons can slow the gateway down."
+        }
+      }
+    },
+    "register_button": {
+      "name": "Register Button",
+      "description": "Registers any physical button on the µGateway so it gets a button ID and can be used for automations. Requires µGateway firmware 6.0.42+. Note that button management is a beta feature of the µGateway firmware — only register buttons you actually need, as too many registered buttons can slow the gateway down.",
+      "fields": {
+        "config_entry_id": {
+          "name": "µGateway",
+          "description": "The µGateway to register the button on. Optional with a single gateway; required when multiple are configured."
+        },
+        "device": {
+          "name": "Device",
+          "description": "Gateway device reference (e.g. 0000a98f). Use the Find Button service to discover it."
+        },
+        "channel": {
+          "name": "Channel",
+          "description": "Input channel of the button on the device, as reported by the Find Button action."
+        }
+      }
+    },
+    "unregister_button": {
+      "name": "Unregister Button",
+      "description": "Removes a registered button from the µGateway. It will stop emitting button events and linked automations stop working. Requires µGateway firmware 6.0.42+.",
+      "fields": {
+        "config_entry_id": {
+          "name": "µGateway",
+          "description": "The µGateway the button belongs to. Optional with a single gateway; required when multiple are configured."
+        },
+        "button_id": {
+          "name": "Button ID",
+          "description": "Wiser button ID. Use the Find Button service to discover it."
+        }
+      }
+    },
+    "create_system_flag": {
+      "name": "Create System Flag",
+      "description": "Creates a new system flag on the µGateway. System flags are user-defined booleans that can be used in Wiser jobs and conditions (e.g. a holiday mode) and appear as switch entities in Home Assistant.",
+      "fields": {
+        "config_entry_id": {
+          "name": "µGateway",
+          "description": "The µGateway to create the flag on. Optional with a single gateway; required when multiple are configured."
+        },
+        "symbol": {
+          "name": "Symbol",
+          "description": "Technical identifier used in Wiser jobs and conditions. Only letters, digits and underscores are allowed (e.g. `holiday_mode`)."
+        },
+        "value": {
+          "name": "Initial value",
+          "description": "Initial state of the flag."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Optional human-readable name shown in Home Assistant and the Wiser apps."
+        }
+      }
+    },
+    "update_system_flag": {
+      "name": "Update System Flag",
+      "description": "Renames an existing system flag or changes its symbol. Provide at least one of the two. To change the flag's state, just toggle its switch entity.",
+      "fields": {
+        "entity_id": {
+          "name": "System flag",
+          "description": "The switch entity of the system flag."
+        },
+        "symbol": {
+          "name": "Symbol",
+          "description": "New technical identifier. Only letters, digits and underscores are allowed. Careful — Wiser jobs and conditions reference the flag by symbol."
+        },
+        "name": {
+          "name": "Name",
+          "description": "New human-readable name shown in Home Assistant and the Wiser apps."
+        }
+      }
+    },
+    "delete_system_flag": {
+      "name": "Delete System Flag",
+      "description": "Deletes a system flag from the µGateway. Wiser jobs and conditions that reference the flag stop working, and the switch entity is removed from Home Assistant.",
+      "fields": {
+        "entity_id": {
+          "name": "System flag",
+          "description": "The switch entity of the system flag."
+        }
+      }
+    },
+    "assign_scene_flag": {
+      "name": "Assign Scene Flag",
+      "description": "Assigns a system flag value to a Wiser scene. The frontset LEDs of the scene's buttons light up in the configured \"on\" state while the flag matches the assigned value, and triggering the scene sets the flag to that value.",
+      "fields": {
+        "scene_entity_id": {
+          "name": "Scene",
+          "description": "The Wiser scene entity."
+        },
+        "flag_entity_id": {
+          "name": "System flag",
+          "description": "The switch entity of the system flag."
+        },
+        "value": {
+          "name": "Value",
+          "description": "Flag value the scene sets when triggered — the buttons' LEDs show the \"on\" state while the flag has this value."
+        }
+      }
+    },
+    "unassign_scene_flag": {
+      "name": "Unassign Scene Flag",
+      "description": "Removes a system flag assignment from a Wiser scene. The scene's button LEDs no longer follow the flag, and triggering the scene no longer sets it.",
+      "fields": {
+        "scene_entity_id": {
+          "name": "Scene",
+          "description": "The Wiser scene entity."
+        },
+        "flag_entity_id": {
+          "name": "System flag",
+          "description": "The switch entity of the system flag."
+        }
+      }
+    }
+  }
+}

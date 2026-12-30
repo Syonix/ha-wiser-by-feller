@@ -72,7 +72,7 @@ class WiserFaultEntity(WiserEntity, BinarySensorEntity):
         coordinator: WiserCoordinator,
         load: Load,
         device: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up the entity."""
         super().__init__(coordinator, load, device, room)

@@ -121,6 +121,43 @@ Recipes that combine several features into something useful: toggling a non-Wise
 ### 🧰 Housekeeping
 The integration automatically prompts you to re-connect if there is any authentication error.
 
+## 📱 Supported devices
+| Feature / module | Gen A (`µGW` API v5) | Gen B (`µGW` API v6) |
+| --- | :---: | :---: |
+| On/off & dimming lights (`light`) | ✅ | ✅ |
+| DALI, tunable white & RGBW lights (`light`) | ✅ | ✅ |
+| Switches & system flags (`switch`) | ✅ | ✅ |
+| Motors, shades, awnings & venetian blinds (`cover`) | ✅ | ✅ |
+| Impulse switches & identify buttons (`button`) | ✅ | ✅ |
+| Wiser native scenes (`scene`) | ✅ | ✅ |
+| µGateway health sensors (`sensor`) | ✅ (except `core_temp`) | ✅ |
+| Room & weather sensors (temperature, illuminance, humidity, CO₂, wind, rain, hail, window) | ❌ | ✅ |
+| HVAC groups & heating/cooling operation (`climate`, `select`) | ❌ | ✅ |
+| Touch display settings (`number`, `switch`) | ❌ | ✅ |
+| Device fault memory (`binary_sensor`, repairs) | ❌ | ✅ (fw 6.0.50+) |
+| Firmware updates & release channel (`update`, `select`) | ❌ | ✅ |
+| Button events & LED overrides | ❌ | ✅ (fw 6.0.41/42+) |
+
+## 🔁 Data updates
+- **Real-time push (WebSocket):** Load, sensor, HVAC group, system flag, device fault, button press, topology (`database_hash`), and firmware updater events arrive immediately over the µGateway WebSocket connection using Home Assistant's shared aiohttp session.
+- **Fallback poll (every 30 seconds):** Refreshes live states and reconnects the WebSocket if it went idle.
+- **Diagnostic poll (every 10 minutes):** Refreshes system health and pending device faults.
+- **Hourly poll (every 1 hour):** Fetches firmware update status and the active firmware release channel independently.
+- **Setup / topology refresh only:** Static metadata (loads, rooms, devices, impulse subtypes, scenes, jobs, touch display settings, HVAC group operation exclusions, and managed buttons) is loaded at setup and re-fetched when the gateway emits a `database_hash` change or the integration is reloaded.
+
+## 🩺 Troubleshooting
+- **Enable debug logging:** Add the following to `configuration.yaml` (or enable debug logging on the integration card in **Settings → Devices & services → Wiser by Feller**):
+  ```yaml
+  logger:
+    default: warning
+    logs:
+      custom_components.wiser_by_feller: debug
+      aiowiserbyfeller: debug
+  ```
+- **WebSocket disconnects or stale states:** The integration logs a warning when the WebSocket becomes idle and an info message once it reconnects. Check `websocket_connected` in the diagnostics download and verify the µGateway is reachable over TCP/HTTP without VLAN or firewall blocking.
+- **Download diagnostics:** Open **Settings → Devices & services → Wiser by Feller → (⋮) → Download diagnostics** (or on any device page). Sensitive fields (`token`, serial numbers, host/IP, username, `import_user`, MAC/BSSID, titles, and names) are automatically redacted.
+- **Incomplete device data or missing µGateway:** See the FAQ below and use the repair flow on firmware `6.0.40+` before resorting to *Allow missing µGateway data*.
+
 ## 🛣️ Roadmap
 All planned features have been implemented 🎉
 

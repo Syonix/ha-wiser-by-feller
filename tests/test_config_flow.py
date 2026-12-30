@@ -542,7 +542,9 @@ async def test_reauth_invalid_auth(hass: HomeAssistant, mock_setup_entry) -> Non
 async def test_reconfigure_success(
     hass: HomeAssistant, mock_wiser_api, mock_setup_entry
 ) -> None:
-    """A valid reconfigure submission updates the host and reloads the entry."""
+    """A valid reconfigure submission reuses a valid existing token on the new host."""
+    _, mock_auth = mock_wiser_api
+    mock_auth.is_valid_login.return_value = True
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={
@@ -579,7 +581,51 @@ async def test_reconfigure_success(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert entry.data["host"] == new_host
+    assert entry.data["token"] == "old-token"
+    mock_auth.claim.assert_not_awaited()
+
+
+async def test_reconfigure_falls_back_to_claim_when_token_invalid(
+    hass: HomeAssistant, mock_wiser_api, mock_setup_entry
+) -> None:
+    """Reconfigure falls back to claim() when the existing token is rejected."""
+    _, mock_auth = mock_wiser_api
+    mock_auth.is_valid_login.return_value = False
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "host": MOCK_HOST,
+            "token": "stale-token",
+            "sn": MOCK_SN,
+            "username": MOCK_USERNAME,
+            "title": MOCK_SITE_NAME,
+        },
+        unique_id=MOCK_SN,
+    )
+    entry.add_to_hass(hass)
+
+    new_host = "192.168.1.201"
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_RECONFIGURE,
+            "entry_id": entry.entry_id,
+        },
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_HOST: new_host,
+            CONF_USERNAME: MOCK_USERNAME,
+            CONF_IMPORTUSER: MOCK_IMPORT_USER,
+        },
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["host"] == new_host
     assert entry.data["token"] == MOCK_TOKEN
+    mock_auth.claim.assert_awaited_once()
 
 
 async def test_reconfigure_wrong_device(hass: HomeAssistant, mock_setup_entry) -> None:
@@ -701,3 +747,114 @@ async def test_options_flow_save(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == {"allow_missing_gateway_data": True}
+
+
+# ---------------------------------------------------------------------------
+# Hardening: discovery site_info error & reauth wrong_device
+# ---------------------------------------------------------------------------
+
+
+async def test_dhcp_discovery_survives_site_info_error(
+    hass: HomeAssistant, mock_setup_entry
+) -> None:
+    """DHCP discovery falls back to hostname when async_get_site_info() fails."""
+    mock_api = AsyncMock()
+    mock_api.async_get_info.return_value = {"sn": MOCK_SN, "hostname": "wiser-test"}
+    mock_api.async_get_site_info.side_effect = UnsuccessfulRequest("boom")
+
+    with (
+        patch(
+            "custom_components.wiser_by_feller.config_flow.WiserByFellerAPI",
+            return_value=mock_api,
+        ),
+        patch("custom_components.wiser_by_feller.config_flow.Auth"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_DHCP},
+            data=DhcpServiceInfo(
+                ip=MOCK_HOST, macaddress="aabbccddeeff", hostname="wiser-test"
+            ),
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+
+async def test_reauth_confirm_aborts_on_wrong_device(
+    hass: HomeAssistant, mock_setup_entry
+) -> None:
+    """Reauth confirm aborts with wrong_device when SN does not match entry."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": MOCK_HOST, "token": "old-token", "sn": MOCK_SN},
+        unique_id=MOCK_SN,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+
+    mock_api = AsyncMock()
+    mock_api.async_get_info.return_value = {
+        "sn": "OTHER_GATEWAY_SN",
+        "hostname": "other-wiser",
+    }
+    mock_api.async_get_site_info.return_value = MOCK_SITE
+    mock_auth = AsyncMock()
+    mock_auth.claim.return_value = MOCK_TOKEN
+
+    with (
+        patch(
+            "custom_components.wiser_by_feller.config_flow.WiserByFellerAPI",
+            return_value=mock_api,
+        ),
+        patch(
+            "custom_components.wiser_by_feller.config_flow.Auth",
+            return_value=mock_auth,
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=USER_INPUT
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_device"
+
+
+async def test_reauth_confirm_handles_unsuccessful_request(
+    hass: HomeAssistant, mock_setup_entry
+) -> None:
+    """Reauth confirm surfaces cannot_connect on UnsuccessfulRequest."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": MOCK_HOST, "token": "old-token", "sn": MOCK_SN},
+        unique_id=MOCK_SN,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+
+    mock_api = AsyncMock()
+    mock_api.async_get_info.side_effect = UnsuccessfulRequest("unreachable")
+
+    with (
+        patch(
+            "custom_components.wiser_by_feller.config_flow.WiserByFellerAPI",
+            return_value=mock_api,
+        ),
+        patch("custom_components.wiser_by_feller.config_flow.Auth"),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=USER_INPUT
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_connect"}
