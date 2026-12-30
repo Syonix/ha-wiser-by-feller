@@ -95,6 +95,20 @@
         "name": "Identifizieren"
       }
     },
+    "event": {
+      "button_event": {
+        "name": "Taste {channel}",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "single_press": "Einfachdruck",
+              "long_press_start": "Langer Druck Beginn",
+              "long_press_end": "Langer Druck Ende"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "rssi": {
         "name": "RSSI"

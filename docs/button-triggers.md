@@ -1,10 +1,20 @@
 # 🎛️ Button Events
 
-Physical button presses on Wiser by Feller devices are delivered to Home
-Assistant as a **Home Assistant event**, `wiser_by_feller_button_event`. You can
-react to it with a plain **event trigger** in your automations — for example,
-double-tapping a scene button to arm an alarm, or holding a rocker to dim a
-non-Wiser light.
+Physical button presses on Wiser by Feller managed buttons are exposed in Home
+Assistant in two ways:
+
+1. **Button event entities (`event.*`)** — one entity per managed button with
+   device class `button` and standard Home Assistant 2026.12+ button event types:
+   - `click` → `single_press`
+   - `press` → `long_press_start`
+   - `release` → `long_press_end`
+   Entities are created and removed dynamically when buttons are registered or
+   unregistered via `wiser_by_feller.register_button`,
+   `wiser_by_feller.unregister_button`, or `wiser_by_feller.find_button` (with
+   `register_unmanaged: true`).
+2. **Legacy bus event (`wiser_by_feller_button_event`)** — kept for backwards
+   compatibility with existing event-trigger automations, carrying the raw
+   gateway event name (`click`, `press`, `release`).
 
 > [!NOTE]
 > Button events are emitted natively on **Generation B** gateways, starting with
@@ -12,7 +22,30 @@ non-Wiser light.
 > events with a small gateway script — see
 > [Button presses on Generation A gateways](button-triggers-v5.md).
 
-## The event
+## Event entity trigger (recommended)
+
+With Home Assistant 2026.12+, you can target the button's `event.*` entity using
+the standard `button.pressed` / `button.held` / `button.hold_ended` triggers (or
+`event.received` on earlier versions):
+
+```yaml
+automation:
+  - alias: "Scene button toggles lamp"
+    triggers:
+      - trigger: button.pressed
+        target:
+          entity_id: event.living_room_switch_button_0
+    actions:
+      - action: light.toggle
+        target:
+          entity_id: light.lamp
+```
+
+The entity's `event_type` attribute reports `single_press`, `long_press_start`,
+or `long_press_end`, and its extra attributes include `button_id` and `type`
+(for example `up`, `down`, `scene`, `toggle`).
+
+## The legacy bus event
 
 Every press fires `wiser_by_feller_button_event` with this data:
 
