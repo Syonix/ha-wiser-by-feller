@@ -40,6 +40,12 @@ TO_REDACT = (
     "lon",
     "title",
     "name",
+    "password",
+    "psk",
+    "secret",
+    "key",
+    "passphrase",
+    "wifi_password",
 )
 
 
@@ -132,6 +138,17 @@ async def async_get_config_entry_diagnostics(
         "sensors": async_redact_data(sensors_json, TO_REDACT),
         "hvac_groups": async_redact_data(hvac_groups_json, TO_REDACT),
         "managed_buttons": async_redact_data(managed_buttons_json, TO_REDACT),
+        "devices_info": async_redact_data(coordinator.devices_info or {}, TO_REDACT),
+        "buttons_summary": async_redact_data(
+            coordinator.all_buttons_summary or {}, TO_REDACT
+        ),
+        "group_ctrls": async_redact_data(
+            [gc.raw_data for gc in (coordinator.group_ctrls or [])],
+            TO_REDACT,
+        ),
+        "clock_drift_seconds": coordinator.clock_drift_seconds,
+        "ntp_config": async_redact_data(coordinator.ntp_config or {}, TO_REDACT),
+        "network_state": async_redact_data(coordinator.net_state or {}, TO_REDACT),
     }
 
 

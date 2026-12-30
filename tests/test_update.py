@@ -72,6 +72,7 @@ def _make_coordinator(installed=INSTALLED, deployed=DEPLOYED) -> MagicMock:
     coord.api = MagicMock()
     coord.api.async_get_updater_installed = AsyncMock(return_value=installed)
     coord.api.async_get_updater_deployed = AsyncMock(return_value=deployed)
+    coord.api.async_get_updates_status = AsyncMock(return_value={})
     coord.api.async_install_firmware = AsyncMock()
     coord.api.async_get_updater_installing = AsyncMock(return_value=[])
     coord.firmware_deployment = None
@@ -365,3 +366,22 @@ async def test_update_logs_recovery_info(caplog):
 
     assert entity.available is True
     assert any("available again" in r.message for r in caplog.records)
+
+
+async def test_update_exposes_status_attributes():
+    """Update entity exposes channel_summary and installation_clearance attrs."""
+    coord = _make_coordinator()
+    coord.api.async_get_updates_status = AsyncMock(
+        return_value={
+            "update_in_progress": False,
+            "channel_summary": "PREVIEW",
+            "installation_clearance": True,
+        }
+    )
+    entity = WiserFirmwareUpdateEntity(coord)
+    await entity.async_update()
+
+    assert entity.extra_state_attributes == {
+        "channel_summary": "PREVIEW",
+        "installation_clearance": True,
+    }

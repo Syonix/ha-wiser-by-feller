@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Callable
 import contextlib
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 import time
 from types import MappingProxyType
@@ -17,6 +17,7 @@ from aiowiserbyfeller import (
     AuthorizationFailed,
     Button,
     Device,
+    GroupCtrl,
     HvacGroup,
     Job,
     Load,
@@ -43,6 +44,7 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import (
     DOMAIN,
@@ -102,6 +104,12 @@ class WiserData:
     system_flags: list[SystemFlag] = field(default_factory=list)
     managed_buttons: dict[int, Button] = field(default_factory=dict)
     system_health: dict[str, Any] = field(default_factory=dict)
+    devices_info: dict[str, Any] | None = None
+    group_ctrls: list[GroupCtrl] = field(default_factory=list)
+    all_buttons_summary: dict[str, Any] | None = None
+    clock_drift_seconds: float | None = None
+    ntp_config: dict[str, Any] | None = None
+    net_state: dict[str, Any] | None = None
     device_faults: dict[str, dict[tuple[int, str], str]] | None = None
 
 
@@ -150,6 +158,9 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         self._sensors: dict[int, Any] | None = None
         self._system_flags: list[Any] | None = None
         self._system_health: dict[str, Any] | None = None
+        self._devices_info: dict[str, Any] | None = None
+        self._firmware_versions: dict[str, str] = {}
+        self._firmware_versions_loaded = False
         self._hvac_groups: dict[int, Any] | None = None
         self._assigned_thermostats: dict[str, int] = {}
         self._jobs: dict[int, Any] | None = None
@@ -158,6 +169,11 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         self._gateway_info: dict[str, Any] | None = None
         self.gateway_device_id: str | None = None
         self._managed_buttons: dict[int, Any] | None = None
+        self._group_ctrls: list[GroupCtrl] | None = None
+        self._all_buttons_summary: dict[str, Any] | None = None
+        self._clock_drift_seconds: float | None = None
+        self._ntp_config: dict[str, Any] | None = None
+        self._net_state: dict[str, Any] | None = None
         self._device_faults: dict[str, dict[tuple[int, str], str]] | None = None
         self._touch_displays: dict[str, dict[str, Any]] | None = None
         self._hvac_group_operations: dict[int, str] | None = None
@@ -207,6 +223,12 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
             system_flags=list(self._system_flags or []),
             managed_buttons=dict(self._managed_buttons or {}),
             system_health=dict(self._system_health or {}),
+            devices_info=self._devices_info,
+            group_ctrls=list(self._group_ctrls or []),
+            all_buttons_summary=self._all_buttons_summary,
+            clock_drift_seconds=self._clock_drift_seconds,
+            ntp_config=self._ntp_config,
+            net_state=self._net_state,
             device_faults=self._device_faults,
         )
 
@@ -321,6 +343,55 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
     def managed_buttons(self) -> dict[int, Button] | None:
         """A dict of managed (registered) buttons, keyed by button ID."""
         return self._managed_buttons
+
+    @property
+    def devices_info(self) -> dict[str, Any] | None:
+        """Summary info from /api/devices/info (count, synced, max_last_seen)."""
+        return self._devices_info
+
+    @property
+    def firmware_versions(self) -> dict[str, str]:
+        """Map of firmware ID (FWID) -> human-readable version string."""
+        return self._firmware_versions
+
+    @property
+    def group_ctrls(self) -> list[GroupCtrl] | None:
+        """List of Wiser group controls, if supported by the gateway."""
+        return self._group_ctrls
+
+    @property
+    def standalone_jobs(self) -> dict[int, Job]:
+        """Jobs not already exposed via a Wiser scene."""
+        scene_job_ids = {
+            scene.job
+            for scene in (self._scenes or {}).values()
+            if scene.job is not None
+        }
+        return {
+            job_id: job
+            for job_id, job in (self._jobs or {}).items()
+            if job_id not in scene_job_ids
+        }
+
+    @property
+    def all_buttons_summary(self) -> dict[str, Any] | None:
+        """Read-only summary of all buttons (including unmanaged)."""
+        return self._all_buttons_summary
+
+    @property
+    def clock_drift_seconds(self) -> float | None:
+        """Difference in seconds between gateway time and Home Assistant UTC time."""
+        return self._clock_drift_seconds
+
+    @property
+    def ntp_config(self) -> dict[str, Any] | None:
+        """Non-sensitive NTP config metadata (interval, urls, synced)."""
+        return self._ntp_config
+
+    @property
+    def net_state(self) -> dict[str, Any] | None:
+        """Redacted network state summary."""
+        return self._net_state
 
     @property
     def device_faults(self) -> dict[str, dict[tuple[int, str], str]] | None:
@@ -866,6 +937,8 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
             ):
                 async with asyncio.timeout(10):
                     await self.async_update_system_health()
+
+                await self._async_update_gen_b_diagnostics()
 
                 if self.supports_feature(MIN_FIRMWARE_DEVICE_FAULTS):
                     async with asyncio.timeout(10):
@@ -1717,6 +1790,131 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         """Update Wiser system health from µGateway."""
         _LOGGER.debug("Attempting to update system health from µGateway...")
         self._system_health = await self._api.async_get_system_health()
+
+    async def _async_update_gen_b_diagnostics(self) -> None:
+        """Fetch optional Gen B diagnostics and metadata on diagnostic poll cadence."""
+        if not self.is_gen_b:
+            return
+        if not self._firmware_versions_loaded:
+            await self._async_load_firmware_versions()
+        await self._async_update_devices_info()
+        await self._async_update_devices_last_seen()
+        await self._async_update_medium_diagnostics()
+
+    async def _async_update_devices_last_seen(self) -> None:
+        """Refresh per-device last_seen values via lightweight /api/devices call."""
+        if not self._devices:
+            return
+        try:
+            async with asyncio.timeout(10):
+                devices = await self._api.async_get_devices()
+        except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+            _LOGGER.debug("Unable to refresh device last_seen values: %s", err)
+            return
+        for dev in devices:
+            if dev.id is None or dev.last_seen is None:
+                continue
+            cached = self._devices.get(dev.id)
+            if cached is not None and isinstance(cached.raw_data, dict):
+                cached.raw_data["last_seen"] = dev.last_seen
+
+    async def _async_update_medium_diagnostics(self) -> None:
+        """Fetch groupctrls, button summary, clock drift, NTP, and net state."""
+        if self._group_ctrls is None:
+            try:
+                async with asyncio.timeout(10):
+                    self._group_ctrls = await self._api.async_get_group_ctrls()
+            except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+                _LOGGER.debug("Unable to fetch groupctrls: %s", err)
+                self._group_ctrls = []
+
+        if self._all_buttons_summary is None:
+            try:
+                async with asyncio.timeout(10):
+                    all_buttons = await self._api.async_get_buttons()
+                managed_count = len(self._managed_buttons or {})
+                self._all_buttons_summary = {
+                    "total": len(all_buttons),
+                    "managed": managed_count,
+                    "unmanaged": max(0, len(all_buttons) - managed_count),
+                }
+            except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+                _LOGGER.debug("Unable to fetch all buttons summary: %s", err)
+
+        try:
+            async with asyncio.timeout(10):
+                time_now = await self._api.async_get_time_now()
+            utc_str = time_now.get("utc") if isinstance(time_now, dict) else None
+            if isinstance(utc_str, str):
+                gw_time = datetime.fromisoformat(utc_str)
+                if gw_time.tzinfo is None:
+                    gw_time = gw_time.replace(tzinfo=dt_util.UTC)
+                self._clock_drift_seconds = round(
+                    (gw_time - dt_util.utcnow()).total_seconds(), 1
+                )
+        except (ClientError, TimeoutError, UnsuccessfulRequest, ValueError) as err:
+            _LOGGER.debug("Unable to fetch gateway time: %s", err)
+
+        try:
+            async with asyncio.timeout(10):
+                ntp = await self._api.async_get_time_ntp_config()
+            self._ntp_config = {
+                "interval": ntp.interval,
+                "urls": list(ntp.urls),
+                "synced": ntp.synced,
+            }
+        except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+            _LOGGER.debug("Unable to fetch NTP config: %s", err)
+
+        try:
+            async with asyncio.timeout(10):
+                net_state = await self._api.async_get_net_state()
+            if isinstance(net_state, dict):
+                self._net_state = {
+                    k: v
+                    for k, v in net_state.items()
+                    if k.lower()
+                    not in {
+                        "password",
+                        "psk",
+                        "secret",
+                        "key",
+                        "passphrase",
+                        "wifi_password",
+                        "token",
+                    }
+                }
+        except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+            _LOGGER.debug("Unable to fetch net state: %s", err)
+
+    async def _async_update_devices_info(self) -> None:
+        """Fetch /api/devices/info summary, ignoring unsupported firmware errors."""
+        try:
+            async with asyncio.timeout(10):
+                info = await self._api.async_get_devices_info()
+        except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+            _LOGGER.debug("Unable to fetch devices/info: %s", err)
+            return
+        if isinstance(info, dict):
+            self._devices_info = info
+
+    async def _async_load_firmware_versions(self) -> None:
+        """Cache FWID -> human-readable version mapping from updater/installed once."""
+        self._firmware_versions_loaded = True
+        try:
+            async with asyncio.timeout(10):
+                installed = await self._api.async_get_updater_installed()
+        except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+            _LOGGER.debug("Unable to fetch installed firmware versions: %s", err)
+            return
+        if isinstance(installed, list):
+            self._firmware_versions = {
+                str(entry["FWID"]): str(entry["version"])
+                for entry in installed
+                if isinstance(entry, dict)
+                and entry.get("FWID") is not None
+                and entry.get("version") is not None
+            }
 
     async def async_update_gateway_info(self) -> None:
         """Update Wiser gateway info from µGateway."""

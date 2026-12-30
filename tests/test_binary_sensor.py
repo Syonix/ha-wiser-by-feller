@@ -2,10 +2,15 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from aiowiserbyfeller import HvacGroup
 from homeassistant.helpers import issue_registry as ir
 import pytest
 
-from custom_components.wiser_by_feller.binary_sensor import WiserFaultEntity
+from custom_components.wiser_by_feller.binary_sensor import (
+    HVAC_FLAG_DESCRIPTIONS,
+    WiserFaultEntity,
+    WiserHvacFlagEntity,
+)
 from custom_components.wiser_by_feller.const import DOMAIN
 from custom_components.wiser_by_feller.coordinator import WiserCoordinator
 
@@ -157,3 +162,26 @@ async def test_fault_entity_state(coordinator):
     assert faulty.extra_state_attributes == {"faults": ["over_current"]}
     assert ok.is_on is False
     assert ok.extra_state_attributes == {"faults": []}
+
+
+def test_hvac_flag_binary_sensors(coordinator):
+    """HVAC flag binary sensors expose window_open, errors, and excluded."""
+    group = MagicMock(spec=HvacGroup)
+    group.id = 7
+    flags = {"window_open": True, "sensor_error": False, "valve_error": True}
+    group.flag = MagicMock(side_effect=flags.get)
+    coordinator._hvac_group_operations = {7: "cooling"}
+    thermostat = coordinator.devices[DEVICE_ID]
+
+    by_key = {
+        desc.key: WiserHvacFlagEntity(coordinator, group, thermostat, None, desc)
+        for desc in HVAC_FLAG_DESCRIPTIONS
+    }
+    assert by_key["window_open"].is_on is True
+    assert by_key["sensor_error"].is_on is False
+    assert by_key["valve_error"].is_on is True
+    assert by_key["excluded"].is_on is True
+    assert by_key["excluded"].entity_registry_enabled_default is False
+
+    coordinator._hvac_group_operations = {7: ""}
+    assert by_key["excluded"].is_on is False
