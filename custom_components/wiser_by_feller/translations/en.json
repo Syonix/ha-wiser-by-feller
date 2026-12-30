@@ -95,6 +95,20 @@
         "name": "Identify"
       }
     },
+    "event": {
+      "button_event": {
+        "name": "Button {channel}",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "single_press": "Single press",
+              "long_press_start": "Long press start",
+              "long_press_end": "Long press end"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "rssi": {
         "name": "RSSI"
