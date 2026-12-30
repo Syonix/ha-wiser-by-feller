@@ -185,3 +185,61 @@ def test_hvac_flag_binary_sensors(coordinator):
 
     coordinator._hvac_group_operations = {7: ""}
     assert by_key["excluded"].is_on is False
+
+    coordinator._hvac_group_operations = None
+    assert by_key["excluded"].is_on is None
+
+    group.flag = MagicMock(return_value=None)
+    assert by_key["window_open"].is_on is None
+
+    coordinator._hvac_states = {7: {"window_open": True}}
+    by_key["window_open"].async_write_ha_state = MagicMock()
+    by_key["window_open"]._handle_coordinator_update()
+    assert group.raw_state == {"window_open": True}
+    by_key["window_open"].async_write_ha_state.assert_called_once()
+
+
+async def test_binary_sensor_setup_skips_missing_device_and_adds_hvac_flags(
+    hass, mock_config_entry, mock_coordinator
+):
+    """Setup skips fault loads with missing devices and creates HVAC flag entities."""
+    bad_load = _make_load(99)
+    bad_load.device = "missing-dev"
+    thermo = MagicMock()
+    thermo.id = "thermo-1"
+    thermo.combined_serial_number = "SN-T1"
+    thermo.c = {"comm_ref": "3406", "comm_name": "T", "fw_version": "1"}
+    thermo.a = {"comm_ref": "3406", "comm_name": "T", "fw_version": "1"}
+    thermo.c_name = "T"
+    thermo.a_name = "T"
+    group = MagicMock(spec=HvacGroup)
+    group.id = 5
+    group.name = "Living"
+    group.loads = []
+    group.thermostat_ref = MagicMock(unprefixed_address="thermo-1")
+    group.flag = MagicMock(return_value=False)
+    group_no_thermo = MagicMock(spec=HvacGroup)
+    group_no_thermo.id = 6
+    group_no_thermo.thermostat_ref = None
+
+    mock_coordinator.device_faults = {}
+    mock_coordinator.loads = {99: bad_load}
+    mock_coordinator.devices = {"thermo-1": thermo}
+    mock_coordinator.rooms = {}
+    mock_coordinator.sensors = {}
+    mock_coordinator.hvac_groups = {5: group, 6: group_no_thermo}
+    mock_coordinator.hvac_states = {5: {"state": "idle"}}
+
+    mock_config_entry.add_to_hass(hass)
+    with (
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert len(hass.states.async_entity_ids("binary_sensor")) >= 3

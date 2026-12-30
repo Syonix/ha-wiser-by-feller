@@ -262,3 +262,30 @@ def test_hvac_group_extra_state_attributes():
         "remote_controlled": False,
         "output_on": True,
     }
+
+
+async def test_hvac_group_actions_and_properties():
+    """Cover climate properties and set_hvac_mode/set_temperature actions."""
+    group = _make_hvac_group(state=HvacChannelState.COOLING, is_on=True)
+    group.flag = MagicMock(side_effect=lambda k: k == "cooling")
+    entity = WiserHvacGroupEntity(_make_coordinator(), group, _make_thermostat(), None)
+    assert entity.hvac_mode == HVACMode.COOL
+    assert entity.hvac_modes == [HVACMode.OFF, HVACMode.COOL]
+    assert entity.hvac_action == HVACAction.COOLING
+    assert entity.target_temperature_step == 0.5
+    assert entity.min_temp == 5.0
+    assert entity.max_temp == 30.0
+    assert entity.native_current_temperature == 21.5
+    assert entity.native_target_temperature == 22.0
+
+    await entity.async_set_hvac_mode(HVACMode.OFF)
+    group.async_disable.assert_awaited_once()
+    await entity.async_set_hvac_mode(HVACMode.HEAT)
+    group.async_enable.assert_awaited_once()
+    await entity.async_set_temperature()
+    group.async_set_target_temperature.assert_not_awaited()
+    await entity.async_set_temperature(temperature=21.46)
+    group.async_set_target_temperature.assert_awaited_once_with(21.5)
+
+    group.state = HvacChannelState.UNKNOWN
+    assert entity.hvac_action is None

@@ -52,7 +52,13 @@ from homeassistant.util import dt as dt_util
 from slugify import slugify
 
 from .climate import WiserHvacGroupDeviceEntity, resolve_room
-from .const import DOMAIN, UNIT_PARTS_PER_MILLION
+from .const import (
+    BINARY_SENSOR_DOMAIN_BINARY,
+    BINARY_SENSOR_DOMAIN_SENSOR,
+    DOMAIN,
+    OPTIONS_BINARY_SENSOR_DOMAIN,
+    UNIT_PARTS_PER_MILLION,
+)
 from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity, device_identifier
 from .firmware import WiserFirmwareDeploymentCoordinator
@@ -302,6 +308,10 @@ async def async_setup_entry(
             WiserFirmwareDeploymentEntity(coordinator, coordinator.firmware_deployment)
         )
 
+    use_sensor_domain = (
+        entry.options.get(OPTIONS_BINARY_SENSOR_DOMAIN, BINARY_SENSOR_DOMAIN_BINARY)
+        == BINARY_SENSOR_DOMAIN_SENSOR
+    )
     for sensor in coordinator.sensors.values() if coordinator.sensors else []:
         device = (
             coordinator.devices.get(sensor.device)
@@ -357,11 +367,11 @@ async def async_setup_entry(
             entities.append(
                 WiserWindSpeedSensorEntity(coordinator, device, room, sensor)
             )
-        elif isinstance(sensor, Rain):
+        elif use_sensor_domain and isinstance(sensor, Rain):
             entities.append(WiserRainSensorEntity(coordinator, device, room, sensor))
-        elif isinstance(sensor, Hail):
+        elif use_sensor_domain and isinstance(sensor, Hail):
             entities.append(WiserHailSensorEntity(coordinator, device, room, sensor))
-        elif isinstance(sensor, Window):
+        elif use_sensor_domain and isinstance(sensor, Window):
             entities.append(WiserWindowSensorEntity(coordinator, device, room, sensor))
 
     entities.extend(_build_hvac_valve_entities(coordinator))
@@ -808,13 +818,13 @@ class WiserWindSpeedSensorEntity(WiserSensorEntity, SensorEntity):
         super().__init__(coordinator, device, room, sensor)
         self._attr_device_class = SensorDeviceClass.WIND_SPEED
         self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_suggested_display_precision = 0
+        self._attr_suggested_display_precision = 1
 
     @property
-    def native_value(self) -> int | None:
+    def native_value(self) -> float | None:
         """Return the current wind speed."""
         val = self._sensor.value_wind_speed
-        return int(val) if val is not None else None
+        return float(val) if val is not None else None
 
     @property
     def native_unit_of_measurement(self) -> str | None:
