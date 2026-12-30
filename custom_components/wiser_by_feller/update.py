@@ -23,7 +23,6 @@ from homeassistant.components.update import (
     UpdateEntity,
     UpdateEntityFeature,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -33,7 +32,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import slugify
 
 from .const import DOMAIN
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -99,7 +98,7 @@ def _format_section(section: str) -> str:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the Wiser firmware update entity."""

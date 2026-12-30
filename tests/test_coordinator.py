@@ -4,6 +4,7 @@ import asyncio
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from aiohttp import ClientError
 from aiowiserbyfeller import (
     AuthorizationFailed,
     Button,
@@ -371,10 +372,14 @@ async def test_async_is_onoff_impulse_load_true(coordinator, mock_api):
     load.device = "DEV001"
     load.channel = 0
 
-    mock_api.async_get_device_config.return_value = {"outputs": [{"delay_ms": 500}]}
+    mock_api.async_get_device_config.return_value = {
+        "id": "cfg-1",
+        "outputs": [{"delay_ms": 500}],
+    }
 
     result = await coordinator.async_is_onoff_impulse_load(load)
     assert result is True
+    mock_api.async_discard_device_config.assert_awaited_once_with("cfg-1")
 
 
 async def test_async_is_onoff_impulse_load_false_long_delay(coordinator, mock_api):
@@ -386,10 +391,14 @@ async def test_async_is_onoff_impulse_load_false_long_delay(coordinator, mock_ap
     load.channel = 0
 
     # delay >= 10000 ms → Minuterie, not impulse
-    mock_api.async_get_device_config.return_value = {"outputs": [{"delay_ms": 30000}]}
+    mock_api.async_get_device_config.return_value = {
+        "id": "cfg-2",
+        "outputs": [{"delay_ms": 30000}],
+    }
 
     result = await coordinator.async_is_onoff_impulse_load(load)
     assert result is False
+    mock_api.async_discard_device_config.assert_awaited_once_with("cfg-2")
 
 
 async def test_async_is_onoff_impulse_load_false_wrong_type(coordinator):
@@ -406,36 +415,52 @@ async def test_async_is_onoff_impulse_load_false_wrong_type(coordinator):
 
 
 def test_ws_update_data_load_updates_states(coordinator):
-    """WebSocket 'load' event updates coordinator._states for that load ID."""
-    coordinator._states = {1: {"bri": 0}}
+    """WebSocket 'load' event updates coordinator._load_states for that load ID."""
+    coordinator._load_states = {1: {"bri": 0}}
     new_state = {"bri": 10000}
 
     with patch.object(coordinator, "async_set_updated_data"):
         coordinator.ws_update_data({"load": {"id": 1, "state": new_state}})
 
-    assert coordinator._states[1] == new_state
+    assert coordinator._load_states[1] == new_state
 
 
 def test_ws_update_data_sensor_updates_states(coordinator):
-    """WebSocket 'sensor' event updates coordinator._states for that sensor ID."""
-    coordinator._states = {5: {}}
+    """WebSocket 'sensor' event updates coordinator._sensor_states for that sensor ID."""
+    coordinator._sensor_states = {5: {}}
     sensor_data = {"id": 5, "temperature": 21.5}
 
     with patch.object(coordinator, "async_set_updated_data"):
         coordinator.ws_update_data({"sensor": sensor_data})
 
-    assert coordinator._states[5] == sensor_data
+    assert coordinator._sensor_states[5] == sensor_data
 
 
 def test_ws_update_data_hvacgroup_updates_states(coordinator):
-    """WebSocket 'hvacgroup' event updates coordinator._states for that group ID."""
-    coordinator._states = {10: {}}
+    """WebSocket 'hvacgroup' event updates coordinator._hvac_states for that group ID."""
+    coordinator._hvac_states = {10: {}}
     hvac_state = {"mode": "heat", "temp": 22.0}
 
     with patch.object(coordinator, "async_set_updated_data"):
         coordinator.ws_update_data({"hvacgroup": {"id": 10, "state": hvac_state}})
 
-    assert coordinator._states[10] == hvac_state
+    assert coordinator._hvac_states[10] == hvac_state
+
+
+def test_ws_partitioned_ids_do_not_collide(coordinator):
+    """Identical numeric IDs across loads, sensors, and HVAC groups stay partitioned."""
+    coordinator._load_states = {}
+    coordinator._sensor_states = {}
+    coordinator._hvac_states = {}
+
+    with patch.object(coordinator, "async_set_updated_data"):
+        coordinator.ws_update_data({"load": {"id": 1, "state": {"bri": 5000}}})
+        coordinator.ws_update_data({"sensor": {"id": 1, "value": 21.5}})
+        coordinator.ws_update_data({"hvacgroup": {"id": 1, "state": {"mode": "heat"}}})
+
+    assert coordinator.load_states == {1: {"bri": 5000}}
+    assert coordinator.sensor_states == {1: {"id": 1, "value": 21.5}}
+    assert coordinator.hvac_states == {1: {"mode": "heat"}}
 
 
 def test_ws_update_data_flag_updates_existing_flag(coordinator):
@@ -444,7 +469,7 @@ def test_ws_update_data_flag_updates_existing_flag(coordinator):
         {"id": 152, "symbol": "warning", "value": False, "name": "Warnung"},
         MagicMock(),
     )
-    coordinator._states = {}
+    coordinator._load_states = {}
     coordinator._system_flags = [flag]
 
     with patch.object(coordinator, "async_set_updated_data") as mock_update:
@@ -458,7 +483,7 @@ def test_ws_update_data_flag_updates_existing_flag(coordinator):
 
 def test_ws_update_data_flag_adds_unknown_flag(coordinator):
     """WebSocket 'flag' event for an unknown flag adds it to the cache."""
-    coordinator._states = {}
+    coordinator._load_states = {}
     coordinator._system_flags = []
 
     with patch.object(coordinator, "async_set_updated_data") as mock_update:
@@ -471,7 +496,7 @@ def test_ws_update_data_flag_adds_unknown_flag(coordinator):
 
 def test_ws_update_data_button_fires_bus_event(coordinator):
     """WebSocket 'button' event is fired on the bus and does not touch state."""
-    coordinator._states = {}
+    coordinator._load_states = {}
     coordinator.config_entry = MagicMock(entry_id="abc123")
     coordinator.hass = MagicMock()
 
@@ -493,14 +518,306 @@ def test_ws_update_data_button_fires_bus_event(coordinator):
 
 
 def test_ws_update_data_noop_when_states_none(coordinator):
-    """ws_update_data returns early when _states is not yet populated."""
-    coordinator._states = None
+    """ws_update_data returns early when all partitioned states are None."""
+    coordinator._load_states = None
+    coordinator._sensor_states = None
+    coordinator._hvac_states = None
 
     with patch.object(coordinator, "async_set_updated_data") as mock_update:
         coordinator.ws_update_data({"load": {"id": 1, "state": {}}})
 
     mock_update.assert_not_called()
-    assert coordinator._states is None
+    assert coordinator._load_states is None
+
+
+async def test_ws_receives_hass_clientsession(hass, mock_api):
+    """WiserCoordinator injects the provided ClientSession, heartbeat, and max_errors."""
+    mock_session = MagicMock()
+    with patch(
+        "custom_components.wiser_by_feller.coordinator.Websocket"
+    ) as mock_ws_cls:
+        WiserCoordinator(
+            hass, mock_api, MOCK_HOST, MOCK_TOKEN, {}, session=mock_session
+        )
+
+    assert mock_ws_cls.call_args.kwargs["session"] is mock_session
+    assert mock_ws_cls.call_args.kwargs["heartbeat"] == 60.0
+    assert mock_ws_cls.call_args.kwargs["max_errors"] is None
+
+
+def test_ws_connected_property(coordinator):
+    """ws_connected reflects WebSocket idle state and handles errors."""
+    coordinator._ws.is_idle.return_value = False
+    assert coordinator.ws_connected is True
+
+    coordinator._ws.is_idle.return_value = True
+    assert coordinator.ws_connected is False
+
+    coordinator._ws.is_idle.side_effect = RuntimeError("boom")
+    assert coordinator.ws_connected is None
+
+
+async def test_ws_database_hash_triggers_debounced_refresh(coordinator, mock_api):
+    """database_hash WS event atomically swaps topology caches and ignores duplicates."""
+    old_load = MagicMock(id=1)
+    new_load = MagicMock(id=2, type="dim", sub_type=None, device="d1", channel=0)
+    mock_api.async_get_used_loads = AsyncMock(return_value=[new_load])
+    mock_api.async_get_devices_detail = AsyncMock(return_value=[])
+    mock_api.async_get_loads_state = AsyncMock(
+        return_value=[{"id": 2, "state": {"bri": 1000}}]
+    )
+    coordinator._gateway_info = MOCK_GATEWAY_INFO
+    coordinator._loads = {1: old_load}
+    coordinator._devices = {"old_dev": MagicMock()}
+    coordinator._load_states = {1: {"bri": 0}}
+    coordinator.async_set_updated_data = MagicMock()
+
+    with patch(
+        "custom_components.wiser_by_feller.coordinator.TOPOLOGY_REFRESH_DEBOUNCE_SECONDS",
+        0,
+    ):
+        coordinator.ws_update_data({"database_hash": "hash_1"})
+        assert coordinator._topology_refresh_task is not None
+        # Same hash should not re-schedule.
+        first_task = coordinator._topology_refresh_task
+        coordinator.ws_update_data({"database_hash": "hash_1"})
+        assert coordinator._topology_refresh_task is first_task
+        await first_task
+
+    assert coordinator._loads == {2: new_load}
+    assert coordinator._devices == {}
+    assert coordinator._load_states == {2: {"bri": 1000}}
+    coordinator.async_set_updated_data.assert_called_once()
+
+
+async def test_ws_database_hash_preserves_cache_on_failure(coordinator, mock_api):
+    """A failed topology refresh never wipes existing coordinator caches."""
+    old_load = MagicMock(id=1)
+    old_dev = MagicMock()
+    coordinator._loads = {1: old_load}
+    coordinator._devices = {"dev1": old_dev}
+    coordinator._load_states = {1: {"bri": 500}}
+    mock_api.async_get_used_loads = AsyncMock(side_effect=UnsuccessfulRequest("boom"))
+
+    with patch(
+        "custom_components.wiser_by_feller.coordinator.TOPOLOGY_REFRESH_DEBOUNCE_SECONDS",
+        0,
+    ):
+        coordinator.ws_update_data({"database_hash": "hash_2"})
+        await coordinator._topology_refresh_task
+
+    assert coordinator._loads == {1: old_load}
+    assert coordinator._devices == {"dev1": old_dev}
+    assert coordinator._load_states == {1: {"bri": 500}}
+
+
+async def test_ws_reconnect_does_not_cancel_topology_refresh(coordinator):
+    """ws_reconnect leaves an active topology refresh task running."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _slow_task():
+        started.set()
+        await release.wait()
+
+    task = asyncio.create_task(_slow_task())
+    coordinator._topology_refresh_task = task
+    await started.wait()
+
+    await coordinator.ws_reconnect()
+
+    assert not task.cancelled()
+    assert not task.done()
+    coordinator._ws.async_close.assert_awaited_once()
+    coordinator._ws.reset_error_count.assert_called_once()
+    coordinator._ws.init.assert_called_once()
+
+    release.set()
+    await task
+
+
+async def test_ws_close_cancels_topology_refresh(coordinator):
+    """ws_close cancels any pending topology refresh task."""
+    started = asyncio.Event()
+
+    async def _slow_task():
+        started.set()
+        await asyncio.sleep(60)
+
+    task = asyncio.create_task(_slow_task())
+    coordinator._topology_refresh_task = task
+    await started.wait()
+
+    await coordinator.ws_close()
+
+    assert task.cancelled()
+    assert coordinator._topology_refresh_task is None
+    coordinator._ws.async_close.assert_awaited_once()
+
+
+def test_ws_unknown_event_does_not_notify(coordinator):
+    """Unknown WS payloads return early without waking all entities."""
+    coordinator._load_states = {1: {"bri": 0}}
+    with patch.object(coordinator, "async_set_updated_data") as mock_update:
+        coordinator.ws_update_data({"something_unknown": {"foo": "bar"}})
+    mock_update.assert_not_called()
+
+
+def test_ws_malformed_payloads_ignored(coordinator):
+    """Incomplete or malformed WS payloads do not crash or wake entities."""
+    coordinator._load_states = {1: {"bri": 0}}
+    coordinator._sensor_states = {}
+    coordinator._hvac_states = {}
+    coordinator._device_faults = {}
+    with patch.object(coordinator, "async_set_updated_data") as mock_update:
+        coordinator.ws_update_data({"load": {"id": 1}})
+        coordinator.ws_update_data({"load": "bad"})
+        coordinator.ws_update_data({"sensor": {"value": 21.5}})
+        coordinator.ws_update_data({"hvacgroup": {"id": 3}})
+        coordinator.ws_update_data({"flag": {"symbol": "missing_id"}})
+        coordinator.ws_update_data({"device": {"id": "d1", "fault": {"output": 0}}})
+    mock_update.assert_not_called()
+
+
+async def test_first_refresh_fetches_sensors_once(coordinator, mock_api):
+    """First refresh reuses fetched sensors for sensor_states instead of fetching twice."""
+    sensor = MagicMock(id=7, raw_data={"id": 7, "value": 22.0})
+    mock_api.async_get_sensors = AsyncMock(return_value=[sensor])
+
+    await coordinator._async_update_data()
+
+    assert mock_api.async_get_sensors.call_count == 1
+    assert coordinator.sensor_states == {7: {"id": 7, "value": 22.0}}
+
+
+async def test_diagnostic_poll_interval_skips_frequent_polls(coordinator, mock_api):
+    """system_health is only polled once per DIAGNOSTIC_POLL_INTERVAL."""
+    await coordinator._async_update_data()
+    assert mock_api.async_get_system_health.call_count == 1
+
+    # Immediate second poll skips diagnostic refresh.
+    await coordinator._async_update_data()
+    assert mock_api.async_get_system_health.call_count == 1
+
+    # Once DIAGNOSTIC_POLL_INTERVAL has elapsed, diagnostics are refreshed again.
+    coordinator._last_diagnostic_poll -= 601.0
+    await coordinator._async_update_data()
+    assert mock_api.async_get_system_health.call_count == 2
+
+
+async def test_find_button_cleanup_ignores_request_errors(coordinator, mock_api):
+    """Cleanup error in async_find_button finally does not mask the button result."""
+    mock_api.async_find_buttons = AsyncMock(
+        side_effect=[None, ClientError("disconnect")]
+    )
+    coordinator._managed_buttons = {}
+
+    async def _set_result():
+        await asyncio.sleep(0)
+        coordinator._findme_button_future.set_result({"device": "0001", "channel": 1})
+
+    task = asyncio.create_task(_set_result())
+    result = await coordinator.async_find_button()
+    await task
+
+    assert result == {"button_id": None, "device": "0001", "channel": 1}
+
+
+async def test_device_config_lock_serializes_transactions(coordinator, mock_api):
+    """Concurrent device config transactions on the same device do not overlap."""
+    active = 0
+    max_active = 0
+
+    async def _get_cfg(device_id):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.01)
+        return {"id": f"cfg-{device_id}"}
+
+    async def _discard_cfg(cfg_id):
+        nonlocal active
+        await asyncio.sleep(0.01)
+        active -= 1
+
+    mock_api.async_get_device_config = AsyncMock(side_effect=_get_cfg)
+    mock_api.async_set_device_touch_display_config = AsyncMock(
+        return_value={"touch_lock": True}
+    )
+    mock_api.async_apply_device_config = AsyncMock(side_effect=_discard_cfg)
+    coordinator._touch_displays = {}
+
+    await asyncio.gather(
+        coordinator.async_set_touch_display("dev1", {"touch_lock": True}),
+        coordinator.async_set_touch_display("dev1", {"touch_lock": False}),
+    )
+
+    assert max_active == 1
+
+
+async def test_hvac_config_lock_serializes_transactions(coordinator, mock_api):
+    """Concurrent HVAC config transactions on the same group do not overlap."""
+    active = 0
+    max_active = 0
+
+    async def _create_cfg(group_id):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.01)
+        return {"id": f"hcfg-{group_id}"}
+
+    async def _apply_cfg(cfg_id):
+        nonlocal active
+        await asyncio.sleep(0.01)
+        active -= 1
+
+    mock_api.async_create_hvac_group_config = AsyncMock(side_effect=_create_cfg)
+    mock_api.async_update_hvac_group_config = AsyncMock()
+    mock_api.async_apply_hvac_group_config = AsyncMock(side_effect=_apply_cfg)
+    coordinator._hvac_group_operations = {}
+
+    await asyncio.gather(
+        coordinator.async_set_hvac_group_operation(1, "cooling"),
+        coordinator.async_set_hvac_group_operation(1, "heating"),
+    )
+
+    assert max_active == 1
+
+
+async def test_ws_updater_event_stores_state_and_refreshes_deployment(coordinator):
+    """Updater WS event records last_updater_event and refreshes firmware deployment."""
+    deployment = MagicMock()
+    deployment.async_request_refresh = AsyncMock()
+    coordinator.firmware_deployment = deployment
+
+    coordinator.ws_update_data({"updater": {"state": "downloading", "progress": 50}})
+    await coordinator.hass.async_block_till_done()
+
+    assert coordinator.last_updater_event == {"state": "downloading", "progress": 50}
+    deployment.async_request_refresh.assert_awaited_once()
+
+
+async def test_async_is_onoff_impulse_load_caches_and_discards_config(
+    coordinator, mock_api
+):
+    """Impulse load check discards device config in finally and caches result."""
+    load = MagicMock()
+    load.id = 42
+    load.type = "onoff"
+    load.sub_type = "dto"
+    load.device = "000004d7"
+    load.channel = 0
+    mock_api.async_get_device_config = AsyncMock(
+        return_value={"id": "cfg-1", "outputs": [{"delay_ms": 500}]}
+    )
+    mock_api.async_discard_device_config = AsyncMock()
+
+    assert await coordinator.async_is_onoff_impulse_load(load) is True
+    assert await coordinator.async_is_onoff_impulse_load(load) is True
+
+    mock_api.async_get_device_config.assert_awaited_once_with("000004d7")
+    mock_api.async_discard_device_config.assert_awaited_once_with("cfg-1")
 
 
 # ── resolve_managed_button_fields ─────────────────────────────────────────────

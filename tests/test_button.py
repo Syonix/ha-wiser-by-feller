@@ -163,7 +163,7 @@ async def test_button_platform_creates_ping_entity_per_load(
     load = _make_load()
     device = _make_device()
     mock_coordinator.loads = {load.id: load}
-    mock_coordinator.states = {load.id: {"bri": 0}}
+    mock_coordinator.load_states = {load.id: {"bri": 0}}
     mock_coordinator.devices = {device.id: device}
     mock_coordinator.rooms = {}
     mock_coordinator.async_is_onoff_impulse_load = AsyncMock(return_value=False)

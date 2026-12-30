@@ -8,7 +8,7 @@ from typing import Any, NoReturn
 from aiowiserbyfeller import Auth, UnsuccessfulRequest, WiserByFellerAPI
 from aiowiserbyfeller.enum import BlinkPattern
 from aiowiserbyfeller.util import parse_wiser_device_ref_c
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, MAJOR_VERSION, MINOR_VERSION, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
@@ -33,8 +33,9 @@ from .const import (
     MIN_FIRMWARE_MANAGED_BUTTONS,
     MIN_FIRMWARE_STATUS_LIGHT_COLOR_OFF,
 )
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 from .firmware import WiserFirmwareDeploymentCoordinator
+from .util import gateway_identifier
 from .validation import vol
 
 _LOGGER = logging.getLogger(__name__)
@@ -676,7 +677,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: WiserConfigEntry) -> bool:
     """Set up Wiser by Feller from a config entry."""
     # Entries created before the import user was persisted have no record of the
     # user the configuration was copied from. The original choice is not
@@ -689,13 +690,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     session = async_get_clientsession(hass)
-    auth = Auth(session, entry.data["host"], token=entry.data["token"])
+    auth = Auth(
+        session,
+        entry.data["host"],
+        token=entry.data["token"],
+        max_concurrency=2,
+    )
     api = WiserByFellerAPI(auth)
 
     async_remove_legacy_issues(hass)
 
     wiser_coordinator = WiserCoordinator(
-        hass, api, entry.data["host"], entry.data["token"], entry.options
+        hass,
+        api,
+        entry.data["host"],
+        entry.data["token"],
+        entry.options,
+        session=session,
+        config_entry=entry,
     )
 
     entry.runtime_data = wiser_coordinator
@@ -711,7 +723,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_setup_firmware_deployment(
-    hass: HomeAssistant, entry: ConfigEntry, coordinator: WiserCoordinator
+    hass: HomeAssistant, entry: WiserConfigEntry, coordinator: WiserCoordinator
 ) -> None:
     """Track firmware deployments, if the µGateway reports them."""
     if coordinator.gateway is None:
@@ -725,7 +737,7 @@ async def async_setup_firmware_deployment(
         coordinator.firmware_deployment = deployment
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: WiserConfigEntry) -> bool:
     """Unload a config entry."""
     coordinator: WiserCoordinator = entry.runtime_data
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
@@ -736,7 +748,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_remove_stale_devices(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     coord: WiserCoordinator,
 ) -> None:
     """Remove device registry entries no longer present in the Wiser gateway.
@@ -755,10 +767,7 @@ async def async_remove_stale_devices(
 
     expected: set[str] = set()
 
-    if coord.gateway is not None:
-        expected.add(coord.gateway.combined_serial_number)
-    else:
-        expected.add(entry.title)
+    expected.add(gateway_identifier(coord))
 
     for load in coord.loads.values():
         expected.add(f"{load.device}_{load.channel}")
@@ -789,11 +798,12 @@ async def async_remove_stale_devices(
 
 async def async_setup_gateway(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     coord: WiserCoordinator,
 ) -> None:
     """Set up the gateway device."""
     assert coord.config_entry is not None
+    gw_identifier = gateway_identifier(coord)
     if coord.gateway is None:
         _LOGGER.warning(
             "The gateway device is not recognized in the coordinator, which can happen if option "
@@ -801,14 +811,12 @@ async def async_setup_gateway(
             "Please fix the root cause and disable the option."
         )
 
-        gateway_identifier = coord.config_entry.title
         name = "Unknown µGateway"
         model = None
         sw_version = None
         hw_version = None
     else:
         assert coord.gateway_info is not None
-        gateway_identifier = coord.gateway.combined_serial_number
         generation = parse_wiser_device_ref_c(coord.gateway.c["comm_ref"])["generation"]
         name = f"{coord.config_entry.title} µGateway"
         model = coord.gateway.c_name
@@ -834,7 +842,7 @@ async def async_setup_gateway(
     gateway_device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         configuration_url=f"http://{coord.api_host}",
-        identifiers={(DOMAIN, gateway_identifier)},
+        identifiers={(DOMAIN, gw_identifier)},
         manufacturer=MANUFACTURER,
         model=model,
         name=name,

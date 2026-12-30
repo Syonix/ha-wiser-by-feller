@@ -333,7 +333,7 @@ async def test_impulse_onoff_skipped_from_light(
     onoff_load.id = 1
 
     mock_coordinator.loads = {1: onoff_load}
-    mock_coordinator.states = {1: {"bri": 0}}
+    mock_coordinator.load_states = {1: {"bri": 0}}
     mock_coordinator.devices = {onoff_load.device: _make_device()}
     mock_coordinator.rooms = {}
     # Mark load as impulse

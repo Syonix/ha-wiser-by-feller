@@ -69,10 +69,10 @@ def _build_coordinator(entry):
     # sensors live in both coordinator.sensors and (as full raw_data)
     # coordinator.states; load 1 is a plain state value.
     coord.sensors = {42: _make_with_raw(42, {"id": 42, "type": "temperature"})}
-    coord.states = {
-        1: {"id": 1, "bri": 5000},
-        42: {"id": 42, "type": "temperature", "value": 21.5},
-    }
+    coord.load_states = {1: {"id": 1, "bri": 5000}}
+    coord.sensor_states = {42: {"id": 42, "type": "temperature", "value": 21.5}}
+    coord.hvac_states = {}
+    coord.ws_connected = True
     coord.system_health = {"mem_free": 1234, "uptime": 5678}
     coord.system_flags = [_make_with_raw(1, {"id": 1, "symbol": "x", "value": 0})]
     coord.jobs = {1: _make_with_raw(1, {"id": 1, "target_states": []})}
@@ -165,9 +165,12 @@ async def test_config_entry_diagnostics_states_excludes_sensors(
 
     result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
 
-    # Load state stays in 'states'; sensor (id 42) is filtered out.
+    # Load state stays in 'states'; sensor (id 42) is in 'sensor_states'.
     assert 1 in result["states"]
     assert 42 not in result["states"]
+    assert 42 in result["sensor_states"]
+    assert result["coordinator"]["websocket_connected"] is True
+    assert result["coordinator"]["websocket_idle"] is False
     # The sensor is still present in the dedicated 'sensors' section.
     assert any(sensor["id"] == 42 for sensor in result["sensors"])
 

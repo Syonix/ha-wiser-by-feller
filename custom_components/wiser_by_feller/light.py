@@ -14,11 +14,10 @@ from homeassistant.components.light import (
     LightEntity,
 )
 from homeassistant.components.light.const import ColorMode
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity
 from .util import brightness_to_wiser, wiser_to_brightness
 
@@ -28,21 +27,32 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Wiser light entities."""
     coordinator: WiserCoordinator = entry.runtime_data
 
     assert coordinator.loads is not None
-    assert coordinator.states is not None
+    assert coordinator.load_states is not None
     assert coordinator.devices is not None
     assert coordinator.rooms is not None
     entities: list[WiserEntity] = []
     for load in coordinator.loads.values():
-        load.raw_state = coordinator.states[load.id]
-        device = coordinator.devices[load.device]
-        room = coordinator.rooms[load.room] if load.room is not None else None
+        raw_state = coordinator.load_states.get(load.id)
+        if raw_state is None:
+            _LOGGER.warning(
+                "Skipping light load %s: missing state in coordinator", load.id
+            )
+            continue
+        device = coordinator.devices.get(load.device)
+        if device is None:
+            _LOGGER.warning(
+                "Skipping light load %s: missing device %s", load.id, load.device
+            )
+            continue
+        load.raw_state = raw_state
+        room = coordinator.rooms.get(load.room) if load.room is not None else None
 
         if await coordinator.async_is_onoff_impulse_load(load):
             continue  # See button.py
