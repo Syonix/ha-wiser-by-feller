@@ -49,6 +49,9 @@ By default, the setup fails, if fields like `fw_version` or `serial_nr` are miss
 > [!CAUTION]
 > Use with caution, this can affect entity IDs and functionality! You should always check the actual API output manually before checking this checkbox.
 
+#### Rain, hail & window sensor platform (`binary_sensor_domain`)
+Controls whether rain, hail, and window sensors are exposed under `binary_sensor` (default for new installations) or kept under `sensor` (legacy compatibility). Existing v1 installations that already have `sensor.*` rain, hail, or window entities are automatically migrated to `sensor` so automations and dashboards never break. Changing this option removes stale entities from the previous platform and reloads the integration automatically.
+
 ## 🗑️ Removal
 To remove the integration from Home Assistant:
 

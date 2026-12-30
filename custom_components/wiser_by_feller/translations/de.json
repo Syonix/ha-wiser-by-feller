@@ -70,10 +70,12 @@
     "step": {
       "init": {
         "data": {
-          "allow_missing_gateway_data": "Fehlende µGateway-Daten zulassen"
+          "allow_missing_gateway_data": "Fehlende µGateway-Daten zulassen",
+          "binary_sensor_domain": "Plattform für Regen-, Hagel- und Fenstersensoren"
         },
         "data_description": {
-          "allow_missing_gateway_data": "Standardmässig schlägt die Einrichtung fehl, wenn Felder wie `fw_version` oder `serial_nr` für Geräte in der API-Antwort fehlen. Aktiviere diese Option zu Debug-Zwecken, um die Prüfung zu deaktivieren. WARNUNG: Mit Vorsicht verwenden, dies kann Entitäts-IDs und Funktionalität beeinträchtigen!"
+          "allow_missing_gateway_data": "Standardmässig schlägt die Einrichtung fehl, wenn Felder wie `fw_version` oder `serial_nr` für Geräte in der API-Antwort fehlen. Aktiviere diese Option zu Debug-Zwecken, um die Prüfung zu deaktivieren. WARNUNG: Mit Vorsicht verwenden, dies kann Entitäts-IDs und Funktionalität beeinträchtigen!",
+          "binary_sensor_domain": "Wähle, ob Regen-, Hagel- und Fenstersensoren als binary_sensor-Entitäten (empfohlen für Neuinstallationen) oder unter sensor (Legacy-Kompatibilität für bestehende Installationen) erstellt werden."
         }
       }
     }
@@ -233,6 +235,20 @@
       },
       "hvac_excluded": {
         "name": "Heizen/Kühlen gesperrt"
+      },
+      "rain": {
+        "name": "Regen",
+        "state": {
+          "on": "Regen erkannt",
+          "off": "Kein Regen"
+        }
+      },
+      "hail": {
+        "name": "Hagel",
+        "state": {
+          "on": "Hagel erkannt",
+          "off": "Kein Hagel"
+        }
       }
     },
     "select": {
@@ -280,6 +296,12 @@
       "options": {
         "0": "Primär (obere Hälfte / Plus einer Wippe)",
         "1": "Sekundär (untere Hälfte / Minus einer Wippe)"
+      }
+    },
+    "binary_sensor_domain": {
+      "options": {
+        "binary_sensor": "Binärsensor (empfohlen)",
+        "sensor": "Sensor (Legacy)"
       }
     }
   },

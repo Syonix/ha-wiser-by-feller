@@ -22,6 +22,8 @@ import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    BINARY_SENSOR_DOMAIN_BINARY,
+    BINARY_SENSOR_DOMAIN_SENSOR,
     CONF_IMPORTUSER,
     DOMAIN,
     IMPORT_USER_UNKNOWN,
@@ -32,6 +34,7 @@ from .const import (
     MIN_FIRMWARE_BUTTON_LED_OVERRIDE,
     MIN_FIRMWARE_MANAGED_BUTTONS,
     MIN_FIRMWARE_STATUS_LIGHT_COLOR_OFF,
+    OPTIONS_BINARY_SENSOR_DOMAIN,
 )
 from .coordinator import WiserConfigEntry, WiserCoordinator
 from .firmware import WiserFirmwareDeploymentCoordinator
@@ -684,6 +687,33 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+async def async_migrate_entry(hass: HomeAssistant, entry: WiserConfigEntry) -> bool:
+    """Migrate config entry from v1 to v2 with zero-breakage binary sensor default."""
+    if entry.version == 1:
+        registry = er.async_get(hass)
+        has_legacy_sensor = any(
+            entity_entry.domain == "sensor"
+            and entity_entry.unique_id.endswith(("_rain", "_hail", "_window"))
+            for entity_entry in er.async_entries_for_config_entry(
+                registry, entry.entry_id
+            )
+        )
+        new_options = dict(entry.options)
+        new_options.setdefault(
+            OPTIONS_BINARY_SENSOR_DOMAIN,
+            BINARY_SENSOR_DOMAIN_SENSOR
+            if has_legacy_sensor
+            else BINARY_SENSOR_DOMAIN_BINARY,
+        )
+        hass.config_entries.async_update_entry(entry, options=new_options, version=2)
+    return True
+
+
+async def _async_update_listener(hass: HomeAssistant, entry: WiserConfigEntry) -> None:
+    """Reload the config entry when options change."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: WiserConfigEntry) -> bool:
     """Set up Wiser by Feller from a config entry."""
     # Entries created before the import user was persisted have no record of the
@@ -725,6 +755,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WiserConfigEntry) -> boo
     await async_setup_firmware_deployment(hass, entry, wiser_coordinator)
     await async_remove_stale_devices(hass, entry, wiser_coordinator)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     return True
 

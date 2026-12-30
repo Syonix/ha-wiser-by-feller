@@ -23,6 +23,7 @@ from homeassistant.exceptions import (
     ServiceValidationError,
 )
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
     UpdateFailedUnreachable,
@@ -1729,3 +1730,193 @@ async def test_update_devices_last_seen_refreshes_cached_devices(coordinator, mo
 
     assert cached_dev.raw_data["last_seen"] == 5
     assert cached_dev.raw_data["id"] == "dev1"
+
+
+async def test_find_button_in_progress_timeout_and_success(coordinator, mock_api):
+    """Cover find_button already-running error, timeout error, and dict/int result."""
+    mock_api.async_find_buttons = AsyncMock()
+    coordinator._managed_buttons = {5: MagicMock(device="d1", channel=2)}
+
+    # Already in progress.
+    fut = asyncio.get_running_loop().create_future()
+    coordinator._findme_button_future = fut
+    with pytest.raises(ServiceValidationError) as exc:
+        await coordinator.async_find_button()
+    assert exc.value.translation_key == "find_button_in_progress"
+    coordinator._findme_button_future = None
+
+    # Timeout.
+    with (
+        patch(
+            "custom_components.wiser_by_feller.coordinator.asyncio.wait_for",
+            AsyncMock(side_effect=asyncio.TimeoutError),
+        ),
+        pytest.raises(ServiceValidationError) as exc_to,
+    ):
+        await coordinator.async_find_button()
+    assert exc_to.value.translation_key == "find_button_timeout"
+
+    # Managed button int result.
+    with patch(
+        "custom_components.wiser_by_feller.coordinator.asyncio.wait_for",
+        AsyncMock(return_value=5),
+    ):
+        res = await coordinator.async_find_button()
+    assert res == {"button_id": 5, "device": "d1", "channel": 2}
+
+    # Unmanaged button dict result.
+    with patch(
+        "custom_components.wiser_by_feller.coordinator.asyncio.wait_for",
+        AsyncMock(return_value={"device": "d2", "channel": 1}),
+    ):
+        res = await coordinator.async_find_button()
+    assert res == {"button_id": None, "device": "d2", "channel": 1}
+
+
+async def test_real_websocket_session_lifecycle_no_network(hass, mock_api):
+    """Verify coordinator injects aiohttp session into real aiowiserbyfeller Websocket."""
+    session = async_get_clientsession(hass)
+    coord = WiserCoordinator(hass, mock_api, MOCK_HOST, MOCK_TOKEN, {}, session=session)
+    assert coord.ws_connected is False
+    assert coord._ws._session is session
+    await coord.ws_close()
+    assert session.closed is False
+
+
+async def test_coordinator_extra_coverage_paths(coordinator, mock_api):
+    """Cover remaining coordinator properties, WS helpers, and error handlers."""
+    coordinator._load_states = None
+    coordinator._sensor_states = None
+    coordinator._hvac_states = None
+    assert coordinator.states is None
+
+    coordinator.ws_init()
+    coordinator._ws.subscribe.assert_called_once_with(coordinator.ws_update_data)
+    coordinator._ws.init.assert_called_once()
+
+    pending = asyncio.create_task(asyncio.sleep(10))
+    coordinator._topology_refresh_task = pending
+    await coordinator.ws_close()
+    assert pending.cancelled()
+
+    dto_load = MagicMock(id=77, type="onoff", sub_type="dto", device="d1", channel=0)
+    coordinator._loads = {77: dto_load}
+    mock_api.async_get_device_config = AsyncMock(
+        side_effect=UnsuccessfulRequest("fail")
+    )
+    await coordinator._async_cache_impulse_loads()
+
+    coordinator._sensor_states = {2: {"id": 2, "value": 10}}
+    coordinator.ws_update_data({"sensor": {"id": 2, "temp": 20.5}})
+    assert coordinator.sensor_states[2] == {"id": 2, "value": 10, "temp": 20.5}
+    coordinator.ws_update_data({"button": {"id": 1, "cmd": {}}})
+    coordinator.ws_update_data({"unknown_key": 123})
+
+    coordinator._firmware_versions_loaded = False
+    mock_api.async_get_updater_installed = AsyncMock(
+        return_value=[{"FWID": "0x01", "version": "1.2.3"}]
+    )
+    mock_api.async_get_devices_info = AsyncMock(return_value={"count": 5})
+    await coordinator._async_load_firmware_versions()
+    await coordinator._async_update_devices_info()
+    assert coordinator.firmware_versions == {"0x01": "1.2.3"}
+    assert coordinator.devices_info == {"count": 5}
+
+    mock_api.async_get_updater_installed = AsyncMock(
+        side_effect=UnsuccessfulRequest("err")
+    )
+    mock_api.async_get_devices_info = AsyncMock(side_effect=UnsuccessfulRequest("err"))
+    await coordinator._async_load_firmware_versions()
+    await coordinator._async_update_devices_info()
+
+    coordinator._group_ctrls = None
+    coordinator._all_buttons_summary = None
+    for name in (
+        "async_get_group_ctrls",
+        "async_get_buttons",
+        "async_get_time_now",
+        "async_get_time_ntp_config",
+        "async_get_net_state",
+    ):
+        setattr(mock_api, name, AsyncMock(side_effect=UnsuccessfulRequest("down")))
+    await coordinator._async_update_medium_diagnostics()
+    assert coordinator.group_ctrls == []
+
+
+def test_ws_handlers_ignore_malformed_and_incomplete_events(coordinator):
+    """Malformed or incomplete WS frames are ignored cleanly without mutating state."""
+    assert coordinator._ws_handle_load("bad") is False
+    assert coordinator._ws_handle_load({"id": 1}) is False
+    assert coordinator._ws_handle_sensor("bad") is False
+    assert coordinator._ws_handle_sensor({}) is False
+    assert coordinator._ws_handle_hvacgroup("bad") is False
+    assert coordinator._ws_handle_hvacgroup({"id": 1}) is False
+    assert coordinator._ws_handle_flag("bad") is False
+    assert coordinator._ws_handle_flag({}) is False
+
+    coordinator._load_states = None
+    assert coordinator._ws_handle_load({"id": 1, "state": {"bri": 100}}) is True
+    coordinator._sensor_states = None
+    assert coordinator._ws_handle_sensor({"id": 2, "value": 1}) is True
+    coordinator._hvac_states = None
+    assert coordinator._ws_handle_hvacgroup({"id": 3, "state": {"on": True}}) is True
+
+    # Property accessors
+    assert coordinator.devices_info == {"count": 5} or coordinator.devices_info is None
+    assert coordinator.group_ctrls is None
+    assert coordinator.all_buttons_summary is None
+    assert coordinator.clock_drift_seconds is None
+    assert coordinator.ntp_config is None
+    assert coordinator.net_state is None
+
+
+async def test_coordinator_properties_and_malformed_ws_events(coordinator, mock_api):
+    """Cover remaining coordinator properties and defensive WS event branches."""
+    coordinator._load_states = {1: {"bri": 0}}
+    coordinator._sensor_states = {}
+    coordinator._hvac_states = {}
+    coordinator._system_flags = []
+    coordinator._system_health = {"uptime": 1}
+    coordinator._devices_info = {"count": 1}
+    coordinator._clock_drift_seconds = 0.5
+    coordinator._ntp_config = {"synced": True}
+    coordinator._net_state = {"mode": "sta"}
+    coordinator._hvac_group_operations = {}
+
+    assert coordinator.load_states == {1: {"bri": 0}}
+    assert coordinator.sensor_states == {}
+    assert coordinator.hvac_states == {}
+    assert coordinator.system_flags == []
+    assert coordinator.system_health == {"uptime": 1}
+    assert coordinator.all_buttons_summary is None
+    assert coordinator.clock_drift_seconds == 0.5
+    assert coordinator.ntp_config == {"synced": True}
+    assert coordinator.net_state == {"mode": "sta"}
+    assert coordinator.hvac_group_operations == {}
+    assert coordinator.api is mock_api
+    assert coordinator.api_host == MOCK_HOST
+
+    # Defensive WS event branches ignore malformed payloads cleanly.
+    coordinator.ws_update_data("not-a-dict")
+    coordinator.ws_update_data({"load": "bad"})
+    coordinator.ws_update_data({"load": {"id": 1}})
+    coordinator.ws_update_data({"sensor": "bad"})
+    coordinator.ws_update_data({"sensor": {}})
+    coordinator.ws_update_data({"hvacgroup": "bad"})
+    coordinator.ws_update_data({"hvacgroup": {"id": 1}})
+    coordinator.ws_update_data({"flag": "bad"})
+    coordinator.ws_update_data({"flag": {}})
+    coordinator.ws_update_data({"button": "bad"})
+    coordinator.ws_update_data({"westgroup": {"id": 1}})
+
+    # Updater event without firmware_deployment records last_updater_event.
+    coordinator.firmware_deployment = None
+    coordinator.ws_update_data({"updater": {"state": "downloading"}})
+    assert coordinator.last_updater_event == {"state": "downloading"}
+
+    # _async_update_devices_last_seen handles empty devices and request error.
+    coordinator._devices = {}
+    await coordinator._async_update_devices_last_seen()
+    coordinator._devices = {"d1": MagicMock(id="d1", raw_data={})}
+    mock_api.async_get_devices = AsyncMock(side_effect=UnsuccessfulRequest("fail"))
+    await coordinator._async_update_devices_last_seen()

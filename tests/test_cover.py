@@ -601,3 +601,26 @@ def test_cover_exposes_protection_and_flags():
         "protection": {"rain": True},
         "flags": {"locked": False},
     }
+
+
+async def test_cover_edge_cases_and_tilt_actions():
+    """Cover None positions, tilt open/close, and stop on relay."""
+    load = _make_motor(kind=KIND_VENETIAN_BLINDS, state={"level": 0, "tilt": 0})
+    load.state = None
+    entity = WiserTiltableCoverEntity(_make_coordinator(), load, _make_device(), None)
+    assert entity.is_closed is None
+    assert entity.current_cover_position is None
+    assert entity.current_cover_tilt_position is None
+
+    await entity.async_open_cover_tilt()
+    load.async_set_tilt.assert_awaited_with(9)
+    await entity.async_close_cover_tilt()
+    load.async_set_tilt.assert_awaited_with(0)
+    await entity.async_set_cover_position()
+    await entity.async_set_cover_tilt_position()
+
+    relay = WiserRelayEntity(_make_coordinator(), load, _make_device(), None)
+    relay.start_tracking()
+    await relay.async_stop_cover()
+    load.async_stop.assert_awaited_once()
+    assert relay._tracking_task is None

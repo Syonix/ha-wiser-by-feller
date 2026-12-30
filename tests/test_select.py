@@ -92,6 +92,24 @@ async def test_release_channel_unavailable_on_error():
     assert entity.available is False
 
 
+async def test_hvac_operation_setup_skips_unknown_and_missing_thermostat(hass):
+    """Setup creates HvacOperationEntity for valid groups and skips invalid ones."""
+    coord = _make_coordinator()
+    valid_group = MagicMock(id=1, thermostat_ref=MagicMock(unprefixed_address="dev1"))
+    no_thermo = MagicMock(id=2, thermostat_ref=None)
+    coord.hvac_groups = {1: valid_group, 2: no_thermo}
+    coord.hvac_group_operations = {1: "cooling", 2: "", 3: "bogus"}
+    added = []
+
+    await async_setup_entry(
+        hass,
+        MagicMock(runtime_data=coord),
+        lambda entities, _update=False: added.extend(entities),
+    )
+
+    assert len([e for e in added if e.unique_id == "dev1_hvac_group_operation"]) == 1
+
+
 async def test_release_channel_select():
     """Selecting an option sets the target name on the µGateway."""
     coord = _make_coordinator()
