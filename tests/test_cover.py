@@ -65,6 +65,15 @@ def _make_device():
     return device
 
 
+def _make_cover_hass():
+    """Return a minimal hass stub exposing async_create_task."""
+    mock_hass = MagicMock()
+    mock_hass.async_create_task = lambda coro, name=None: asyncio.create_task(
+        coro, name=name
+    )
+    return mock_hass
+
+
 def _make_coordinator():
     coord = MagicMock(spec=WiserCoordinator)
     coord.gateway = MagicMock()
@@ -455,3 +464,123 @@ async def test_tracking_loop_does_not_clobber_replacement_task():
 
     assert entity._tracking_task is second
     await entity.stop_tracking()
+
+
+async def test_tiltable_cover_coalesces_position_and_tilt():
+    """Concurrent position and tilt calls coalesce into a single API request."""
+    load = _make_motor(
+        kind=KIND_VENETIAN_BLINDS, state={"level": 0, "tilt": 0, "moving": "stop"}
+    )
+    load.async_set_target_state = AsyncMock()
+    entity = WiserTiltableCoverEntity(_make_coordinator(), load, _make_device(), None)
+    entity.hass = _make_cover_hass()
+
+    with patch.object(cover_mod, "COALESCE_DELAY", 0.05):
+        await asyncio.gather(
+            entity.async_set_cover_position(**{CoverServiceArgument.POSITION: 40}),
+            entity.async_set_cover_tilt_position(
+                **{CoverServiceArgument.TILT_POSITION: 50}
+            ),
+        )
+
+    load.async_set_target_state.assert_awaited_once_with(
+        {
+            "level": cover_position_to_wiser(40),
+            "tilt": cover_tilt_to_wiser(50),
+        }
+    )
+    load.async_set_level.assert_not_awaited()
+    load.async_set_tilt.assert_not_awaited()
+    await entity.stop_tracking()
+
+
+async def test_coalescing_flushes_late_update_arriving_during_await():
+    """A late tilt/level arriving during an in-flight HTTP call is not dropped."""
+    load = _make_motor(
+        kind=KIND_VENETIAN_BLINDS, state={"level": 0, "tilt": 0, "moving": "stop"}
+    )
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+    calls: list[tuple[str, object]] = []
+
+    async def _set_level(level):
+        calls.append(("level", level))
+        first_started.set()
+        await release_first.wait()
+
+    async def _set_tilt(tilt):
+        calls.append(("tilt", tilt))
+
+    load.async_set_level = AsyncMock(side_effect=_set_level)
+    load.async_set_tilt = AsyncMock(side_effect=_set_tilt)
+    entity = WiserTiltableCoverEntity(_make_coordinator(), load, _make_device(), None)
+    entity.hass = _make_cover_hass()
+
+    with patch.object(cover_mod, "COALESCE_DELAY", 0.01):
+        t1 = asyncio.create_task(
+            entity.async_set_cover_position(**{CoverServiceArgument.POSITION: 40})
+        )
+        await first_started.wait()
+        # Late tilt arrives while async_set_level is still in flight.
+        t2 = asyncio.create_task(
+            entity.async_set_cover_tilt_position(
+                **{CoverServiceArgument.TILT_POSITION: 50}
+            )
+        )
+        await asyncio.sleep(0)
+        release_first.set()
+        await asyncio.gather(t1, t2)
+
+    assert calls == [
+        ("level", cover_position_to_wiser(40)),
+        ("tilt", cover_tilt_to_wiser(50)),
+    ]
+    await entity.stop_tracking()
+
+
+async def test_open_close_and_tilt_cancel_pending_coalesce():
+    """open/close/open_tilt/close_tilt cancel any pending coalesced command."""
+    load = _make_motor(
+        kind=KIND_VENETIAN_BLINDS, state={"level": 0, "tilt": 0, "moving": "stop"}
+    )
+    entity = WiserTiltableCoverEntity(_make_coordinator(), load, _make_device(), None)
+    entity.hass = _make_cover_hass()
+
+    for action in (
+        entity.async_open_cover,
+        entity.async_close_cover,
+        entity.async_open_cover_tilt,
+        entity.async_close_cover_tilt,
+    ):
+        task = asyncio.create_task(
+            entity.async_set_cover_position(**{CoverServiceArgument.POSITION: 30})
+        )
+        await asyncio.sleep(0)
+        await action()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await entity.stop_tracking()
+
+    load.async_set_target_state.assert_not_awaited()
+
+
+async def test_will_remove_from_hass_cancels_coalescing_task():
+    """async_will_remove_from_hass cancels a pending coalescing command."""
+    load = _make_motor(
+        kind=KIND_VENETIAN_BLINDS, state={"level": 0, "tilt": 0, "moving": "stop"}
+    )
+    entity = WiserTiltableCoverEntity(_make_coordinator(), load, _make_device(), None)
+    entity.hass = _make_cover_hass()
+
+    task = asyncio.create_task(
+        entity.async_set_cover_position(**{CoverServiceArgument.POSITION: 20})
+    )
+    await asyncio.sleep(0)
+    assert entity._coalesce_task is not None and not entity._coalesce_task.done()
+
+    await entity.async_will_remove_from_hass()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert entity._coalesce_task is None
+    load.async_set_level.assert_not_awaited()

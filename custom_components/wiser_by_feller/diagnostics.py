@@ -9,7 +9,9 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntry
 
+from .const import DOMAIN
 from .coordinator import WiserConfigEntry, WiserCoordinator
+from .util import gateway_identifier
 
 TO_REDACT = (
     "token",
@@ -20,6 +22,24 @@ TO_REDACT = (
     "identifiers",
     "host",
     "api_host",
+    "username",
+    "import_user",
+    "mac",
+    "bssid",
+    "ip",
+    "ip_address",
+    "wlan_ip",
+    "ssid",
+    "wifi_ssid",
+    "gateway",
+    "dns",
+    "hostname",
+    "latitude",
+    "longitude",
+    "lat",
+    "lon",
+    "title",
+    "name",
 )
 
 
@@ -115,6 +135,19 @@ async def async_get_config_entry_diagnostics(
     }
 
 
+def _is_gateway_device(coordinator: WiserCoordinator, device: DeviceEntry) -> bool:
+    """Return True if the device entry represents the µGateway."""
+    if coordinator.gateway_device_id is not None and (
+        device.id == coordinator.gateway_device_id
+    ):
+        return True
+    try:
+        gw_id = gateway_identifier(coordinator)
+    except AssertionError:
+        return False
+    return (DOMAIN, gw_id) in device.identifiers
+
+
 async def async_get_device_diagnostics(
     hass: HomeAssistant, entry: WiserConfigEntry, device: DeviceEntry
 ) -> dict[str, Any]:
@@ -125,7 +158,7 @@ async def async_get_device_diagnostics(
         json.loads(device.json_repr or b"{}"), TO_REDACT
     )
 
-    if device.name == f"{entry.title} µGateway":
+    if _is_gateway_device(coordinator, device):
         result["coordinator"] = async_redact_data(
             _coordinator_meta(coordinator), TO_REDACT
         )
@@ -140,7 +173,13 @@ async def async_get_device_diagnostics(
             [scene.raw_data for scene in (coordinator.scenes or {}).values()], TO_REDACT
         )
     else:
-        device_id = next(iter(device.identifiers))[1].partition("_")[0]
+        raw_identifier = next(
+            (ident for domain, ident in device.identifiers if domain == DOMAIN),
+            None,
+        )
+        if raw_identifier is None:
+            return result
+        device_id = raw_identifier.partition("_")[0]
         wiser_device = (coordinator.devices or {}).get(device_id)
         if wiser_device is not None:
             result["device_data"] = async_redact_data(wiser_device.raw_data, TO_REDACT)

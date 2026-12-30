@@ -15,6 +15,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.wiser_by_feller import (
     _device_config_entry_ids,
+    async_remove_config_entry_device,
     async_remove_legacy_issues,
     async_remove_stale_devices,
     async_setup_gateway,
@@ -426,6 +427,43 @@ async def test_remove_stale_devices_keeps_known_load(
     await async_remove_stale_devices(hass, mock_config_entry, mock_coordinator)
 
     assert registry.async_get(known.id) is not None
+
+
+async def test_remove_config_entry_device_checks_active_identifiers(
+    hass, mock_config_entry, mock_coordinator
+):
+    """Manual device removal is allowed only for stale devices when data is complete."""
+    mock_config_entry.add_to_hass(hass)
+    mock_config_entry.runtime_data = mock_coordinator
+    registry = dr.async_get(hass)
+
+    load = MagicMock()
+    load.device = "00000679"
+    load.channel = 0
+    mock_coordinator.loads = {1: load}
+    mock_coordinator.devices = {}
+    mock_coordinator.hvac_groups = {}
+
+    active = registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "00000679_0")},
+    )
+    stale = registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "stale_999")},
+    )
+
+    assert (
+        await async_remove_config_entry_device(hass, mock_config_entry, active) is False
+    )
+    assert (
+        await async_remove_config_entry_device(hass, mock_config_entry, stale) is True
+    )
+
+    mock_coordinator.loads = None
+    assert (
+        await async_remove_config_entry_device(hass, mock_config_entry, stale) is False
+    )
 
 
 # ── unload ────────────────────────────────────────────────────────────────────

@@ -33,6 +33,7 @@ from homeassistant.util import slugify
 
 from .const import DOMAIN
 from .coordinator import WiserConfigEntry, WiserCoordinator
+from .util import gateway_identifier
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -131,7 +132,7 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
         assert coordinator.gateway is not None
         self.coordinator = coordinator
         gateway = coordinator.gateway
-        serial = gateway.combined_serial_number
+        serial = gateway_identifier(coordinator)
         self._attr_unique_id = f"{slugify(serial, separator='_')}_firmware"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
         # The µGateway runs its main firmware on the C block and a K+ bus
@@ -181,6 +182,8 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
             self._attr_available = False
             return
 
+        if not self._attr_available:
+            _LOGGER.info("Firmware update status is available again")
         self._attr_available = True
         installed_by_id = {fw["FWID"]: fw["version"] for fw in installed}
         self._pending = [fw for fw in deployed if fw.get("new")]

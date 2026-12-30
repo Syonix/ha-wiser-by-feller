@@ -186,8 +186,4 @@ max-complexity = 25
 property-decorators = ["propcache.api.cached_property"]
 
 [tool.mypy]
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = ["aiowiserbyfeller", "aiowiserbyfeller.*"]
-follow_imports = "skip"
+strict = true
