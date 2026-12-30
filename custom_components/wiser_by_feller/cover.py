@@ -314,6 +314,7 @@ class WiserCoverEntity(WiserRelayEntity, CoverEntity):
         if self._coalesce_task is None or self._coalesce_task.done():
             self._coalesce_task = asyncio.create_task(self._flush_coalesced_command())
         await self._coalesce_task
+
     @property
     def current_cover_position(self) -> int | None:
         """Return current position of cover. None is unknown, 0 is closed, 100 is fully open."""

@@ -253,6 +253,10 @@ async def test_sensor_setup_entry_without_gateway_adds_gateway_and_weather_senso
     mock_coordinator.assigned_thermostats = {}
 
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={OPTIONS_BINARY_SENSOR_DOMAIN: BINARY_SENSOR_DOMAIN_SENSOR},
+    )
     mock_config_entry.runtime_data = mock_coordinator
 
     added = []
