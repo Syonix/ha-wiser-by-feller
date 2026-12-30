@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from aiowiserbyfeller import Device, OnOff, SystemFlag
+from aiowiserbyfeller import Device, OnOff, Scheduler, SystemFlag, Timer
 from aiowiserbyfeller.const import KIND_SWITCH
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchEntity
 from homeassistant.const import EntityCategory
@@ -104,6 +104,47 @@ async def async_setup_entry(
 
     if entities:
         async_add_entities(entities)
+
+    known_scheduler_ids: set[int] = set()
+    known_timer_ids: set[int] = set()
+
+    @callback
+    def _sync_optional_switches() -> None:
+        """Add/remove optional scheduler and timer switches."""
+        new_entities: list[SwitchEntity] = []
+        registry = er.async_get(hass)
+
+        schedulers = {s.id: s for s in coordinator.schedulers if s.id is not None}
+        for sched_id in sorted(set(schedulers) - known_scheduler_ids):
+            known_scheduler_ids.add(sched_id)
+            new_entities.append(
+                WiserSchedulerSwitchEntity(coordinator, schedulers[sched_id])
+            )
+        for sched_id in list(known_scheduler_ids - set(schedulers)):
+            known_scheduler_ids.discard(sched_id)
+            entity_id = registry.async_get_entity_id(
+                SWITCH_DOMAIN, DOMAIN, f"{gateway}_scheduler_{sched_id}"
+            )
+            if entity_id is not None:
+                registry.async_remove(entity_id)
+
+        timers = {t.id: t for t in coordinator.timers if t.id is not None}
+        for timer_id in sorted(set(timers) - known_timer_ids):
+            known_timer_ids.add(timer_id)
+            new_entities.append(WiserTimerSwitchEntity(coordinator, timers[timer_id]))
+        for timer_id in list(known_timer_ids - set(timers)):
+            known_timer_ids.discard(timer_id)
+            entity_id = registry.async_get_entity_id(
+                SWITCH_DOMAIN, DOMAIN, f"{gateway}_timer_{timer_id}"
+            )
+            if entity_id is not None:
+                registry.async_remove(entity_id)
+
+        if new_entities:
+            async_add_entities(new_entities)
+
+    _sync_optional_switches()
+    entry.async_on_unload(coordinator.async_add_listener(_sync_optional_switches))
 
 
 class WiserTouchDisplaySwitchEntity(WiserTouchDisplayEntity, SwitchEntity):
@@ -239,3 +280,80 @@ class WiserSystemFlag(CoordinatorEntity["WiserCoordinator"], SwitchEntity):
         """Toggle flag."""
         await self._flag.async_toggle()
         self.async_write_ha_state()
+
+
+class WiserSchedulerSwitchEntity(CoordinatorEntity["WiserCoordinator"], SwitchEntity):
+    """Switch entity to enable or disable a Wiser scheduler."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, coordinator: WiserCoordinator, scheduler: Scheduler) -> None:
+        """Set up the scheduler switch."""
+        super().__init__(coordinator)
+        assert scheduler.id is not None
+        self._scheduler_id: int = scheduler.id
+        self._scheduler = scheduler
+        gw_id = gateway_identifier(coordinator)
+        self._attr_unique_id = f"{gw_id}_scheduler_{scheduler.id}"
+        if scheduler.name:
+            self._attr_name = scheduler.name
+        else:
+            self._attr_translation_key = "scheduler"
+            self._attr_translation_placeholders = {"id": str(scheduler.id)}
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, gw_id)})
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether the scheduler is enabled."""
+        sched = next(
+            (s for s in self.coordinator.schedulers if s.id == self._scheduler_id),
+            self._scheduler,
+        )
+        return sched.enabled
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable scheduler."""
+        await self.coordinator.async_set_scheduler_enabled(self._scheduler_id, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable scheduler."""
+        await self.coordinator.async_set_scheduler_enabled(self._scheduler_id, False)
+
+
+class WiserTimerSwitchEntity(CoordinatorEntity["WiserCoordinator"], SwitchEntity):
+    """Switch entity to enable or disable a Wiser timer."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = False
+    _attr_translation_key = "timer"
+
+    def __init__(self, coordinator: WiserCoordinator, timer: Timer) -> None:
+        """Set up the timer switch."""
+        super().__init__(coordinator)
+        assert timer.id is not None
+        self._timer_id: int = timer.id
+        self._timer = timer
+        gw_id = gateway_identifier(coordinator)
+        self._attr_unique_id = f"{gw_id}_timer_{timer.id}"
+        self._attr_translation_placeholders = {"id": str(timer.id)}
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, gw_id)})
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether the timer is enabled."""
+        timer = next(
+            (t for t in self.coordinator.timers if t.id == self._timer_id),
+            self._timer,
+        )
+        return timer.enabled
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable timer."""
+        await self.coordinator.async_set_timer_enabled(self._timer_id, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable timer."""
+        await self.coordinator.async_set_timer_enabled(self._timer_id, False)

@@ -140,11 +140,12 @@ The integration automatically prompts you to re-connect if there is any authenti
 | Device fault memory (`binary_sensor`, repairs) | ❌ | ✅ (fw 6.0.50+) |
 | Firmware updates & release channel (`update`, `select`) | ❌ | ✅ |
 | Button events & LED overrides | ❌ | ✅ (fw 6.0.41/42+) |
+| Optional API capabilities (westgroups, schedulers, timers, conditions, scripts, GPS time, cover protection) | ❌ | ✅ (auto-detected, disabled by default) |
 
 ## 🔁 Data updates
-- **Real-time push (WebSocket):** Load, sensor, HVAC group, system flag, device fault, button press, topology (`database_hash`), and firmware updater events arrive immediately over the µGateway WebSocket connection using Home Assistant's shared aiohttp session.
+- **Real-time push (WebSocket):** Load, sensor, HVAC group, system flag, device fault, button press, weather protection (`westgroup`), topology (`database_hash`), and firmware updater events arrive immediately over the µGateway WebSocket connection using Home Assistant's shared aiohttp session.
 - **Fallback poll (every 30 seconds):** Refreshes live states and reconnects the WebSocket if it went idle.
-- **Diagnostic poll (every 10 minutes):** Refreshes system health and pending device faults.
+- **Diagnostic poll (every 10 minutes):** Refreshes system health, pending device faults, Gen B diagnostics, device `last_seen`, and optional GPS time config (404 responses are cached so unsupported endpoints are not re-probed).
 - **Hourly poll (every 1 hour):** Fetches firmware update status and the active firmware release channel independently.
 - **Setup / topology refresh only:** Static metadata (loads, rooms, devices, impulse subtypes, scenes, jobs, touch display settings, HVAC group operation exclusions, and managed buttons) is loaded at setup and re-fetched when the gateway emits a `database_hash` change or the integration is reloaded.
 

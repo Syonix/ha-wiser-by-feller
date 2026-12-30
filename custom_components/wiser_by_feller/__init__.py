@@ -73,6 +73,7 @@ SERVICE_UPDATE_SYSTEM_FLAG = "update_system_flag"
 SERVICE_DELETE_SYSTEM_FLAG = "delete_system_flag"
 SERVICE_ASSIGN_SCENE_FLAG = "assign_scene_flag"
 SERVICE_UNASSIGN_SCENE_FLAG = "unassign_scene_flag"
+SERVICE_SET_COVER_PROTECTION = "set_cover_protection"
 
 ATTR_BUTTON_ID = "button_id"
 ATTR_RGB_COLOR = "rgb_color"
@@ -91,6 +92,8 @@ ATTR_VALUE = "value"
 ATTR_NAME = "name"
 ATTR_SCENE_ENTITY_ID = "scene_entity_id"
 ATTR_FLAG_ENTITY_ID = "flag_entity_id"
+ATTR_ACTION = "action"
+ATTR_DURATION = "duration"
 
 SYSTEM_FLAG_SYMBOL_REGEX = r"^[A-Za-z0-9_]+$"
 
@@ -375,6 +378,57 @@ def _resolve_scene_entity(
     if scene is None:
         _raise_not_a_scene()
     return coordinator, scene.job
+
+
+def _resolve_cover_entity(
+    hass: HomeAssistant, entity_id: str
+) -> tuple[WiserCoordinator, int]:
+    """Resolve a Wiser cover entity to its coordinator and numeric load id."""
+
+    def _raise_not_a_cover() -> NoReturn:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="not_a_wiser_cover",
+            translation_placeholders={"entity_id": entity_id},
+        )
+
+    entry = er.async_get(hass).async_get(entity_id)
+    if entry is None or entry.platform != DOMAIN or entry.domain != "cover":
+        _raise_not_a_cover()
+
+    unique_id = entry.unique_id or ""
+    device_id, sep, channel_str = unique_id.rpartition("_")
+    if not sep:
+        _raise_not_a_cover()
+    try:
+        channel = int(channel_str)
+    except ValueError:
+        _raise_not_a_cover()
+
+    config_entry = (
+        hass.config_entries.async_get_entry(entry.config_entry_id)
+        if entry.config_entry_id is not None
+        else None
+    )
+    if (
+        config_entry is None
+        or config_entry.state is not ConfigEntryState.LOADED
+        or config_entry.runtime_data is None
+    ):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="no_gateway_loaded",
+        )
+
+    coordinator: WiserCoordinator = config_entry.runtime_data
+    for load in (coordinator.loads or {}).values():
+        if load.device == device_id and load.channel == channel:
+            return coordinator, load.id
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="not_a_wiser_cover",
+        translation_placeholders={"entity_id": entity_id},
+    )
 
 
 @callback
@@ -684,7 +738,37 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         schema=UNASSIGN_SCENE_FLAG_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )
+    _register_cover_protection_service(hass)
     return True
+
+
+def _register_cover_protection_service(hass: HomeAssistant) -> None:
+    """Register the set_cover_protection service targeting a cover entity."""
+    cover_protection_schema = vol.Schema(
+        {
+            vol.Required(ATTR_ENTITY_ID): cv.entity_id,
+            vol.Required(ATTR_ACTION): vol.Any(cv.string, vol.Coerce(int)),
+            vol.Optional(ATTR_DURATION, default=0): vol.All(
+                vol.Coerce(int), vol.Range(min=0)
+            ),
+        }
+    )
+
+    async def async_set_cover_protection_service(call: ServiceCall) -> dict[str, Any]:
+        """Set motor load protection state on a cover entity."""
+        coordinator, load_id = _resolve_cover_entity(hass, call.data[ATTR_ENTITY_ID])
+        result = await coordinator.async_set_cover_protection(
+            load_id, call.data[ATTR_ACTION], call.data[ATTR_DURATION]
+        )
+        return {"load_id": load_id, "result": result}
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_COVER_PROTECTION,
+        async_set_cover_protection_service,
+        schema=cover_protection_schema,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: WiserConfigEntry) -> bool:

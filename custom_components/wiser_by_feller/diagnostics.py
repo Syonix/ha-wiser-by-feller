@@ -149,6 +149,23 @@ async def async_get_config_entry_diagnostics(
         "clock_drift_seconds": coordinator.clock_drift_seconds,
         "ntp_config": async_redact_data(coordinator.ntp_config or {}, TO_REDACT),
         "network_state": async_redact_data(coordinator.net_state or {}, TO_REDACT),
+        "west_groups": async_redact_data(
+            [wg.raw_data for wg in coordinator.west_groups], TO_REDACT
+        ),
+        "west_group_states": async_redact_data(
+            coordinator.west_group_states, TO_REDACT
+        ),
+        "schedulers": async_redact_data(
+            [s.raw_data for s in coordinator.schedulers], TO_REDACT
+        ),
+        "timers": async_redact_data(
+            [t.raw_data for t in coordinator.timers], TO_REDACT
+        ),
+        "system_conditions": async_redact_data(
+            [c.raw_data for c in coordinator.system_conditions], TO_REDACT
+        ),
+        "scripts": async_redact_data(coordinator.scripts, TO_REDACT),
+        "gps_config": async_redact_data(coordinator.gps_config or {}, TO_REDACT),
     }
 
 

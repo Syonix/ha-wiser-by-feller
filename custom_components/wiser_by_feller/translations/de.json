@@ -90,6 +90,12 @@
       },
       "co2_wakeup": {
         "name": "Display bei CO₂-Warnung einschalten"
+      },
+      "scheduler": {
+        "name": "Zeitplan {id}"
+      },
+      "timer": {
+        "name": "Timer {id}"
       }
     },
     "button": {
@@ -98,6 +104,12 @@
       },
       "trigger_job": {
         "name": "Job {job_id} auslösen"
+      },
+      "script_start": {
+        "name": "{name} starten"
+      },
+      "script_stop": {
+        "name": "{name} stoppen"
       }
     },
     "event": {
@@ -213,6 +225,13 @@
           "synced": "Synchronisiert",
           "unsynced": "Nicht synchronisiert"
         }
+      },
+      "gps_time_status": {
+        "name": "GPS-Zeitsynchronisierung",
+        "state": {
+          "enabled": "Aktiviert",
+          "disabled": "Deaktiviert"
+        }
       }
     },
     "update": {
@@ -235,6 +254,12 @@
       },
       "hvac_excluded": {
         "name": "Heizen/Kühlen gesperrt"
+      },
+      "system_condition": {
+        "name": "Bedingung {id}"
+      },
+      "west_group": {
+        "name": "Wetterschutzgruppe {id}"
       },
       "rain": {
         "name": "Regen",
@@ -469,6 +494,21 @@
     },
     "find_button_timeout": {
       "message": "Innerhalb von 2 Minuten wurde keine Taste gedrückt. Der Suchmodus wurde abgebrochen."
+    },
+    "not_a_wiser_cover": {
+      "message": "Entität {entity_id} ist keine Wiser-Abdeckungsentität."
+    },
+    "cover_protection_unsupported": {
+      "message": "Der Motorschutz wird von dieser µGateway-Firmware nicht unterstützt."
+    },
+    "cover_protection_failed": {
+      "message": "Motorschutz konnte nicht gesetzt werden: {error}"
+    },
+    "scheduler_update_failed": {
+      "message": "Zeitplan konnte nicht aktualisiert werden: {error}"
+    },
+    "timer_update_failed": {
+      "message": "Timer konnte nicht aktualisiert werden: {error}"
     }
   },
   "services": {
@@ -671,6 +711,24 @@
         "flag_entity_id": {
           "name": "Systemflag",
           "description": "Die Schalter-Entität des Systemflags."
+        }
+      }
+    },
+    "set_cover_protection": {
+      "name": "Motorschutz setzen",
+      "description": "Wendet eine temporäre Motorschutzaktion auf eine Wiser-Abdeckungsentität an.",
+      "fields": {
+        "entity_id": {
+          "name": "Abdeckung",
+          "description": "Die Wiser-Abdeckungsentität."
+        },
+        "action": {
+          "name": "Aktion",
+          "description": "Schutzaktion (z. B. up, down, stop oder numerischer Code)."
+        },
+        "duration": {
+          "name": "Dauer",
+          "description": "Schutzdauer in Sekunden."
         }
       }
     }

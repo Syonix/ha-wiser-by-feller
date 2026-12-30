@@ -12,7 +12,7 @@ import time
 from types import MappingProxyType
 from typing import Any
 
-from aiohttp import ClientError, ClientSession
+from aiohttp import ClientError, ClientResponseError, ClientSession
 from aiowiserbyfeller import (
     AuthorizationFailed,
     Button,
@@ -22,11 +22,15 @@ from aiowiserbyfeller import (
     Job,
     Load,
     Scene,
+    Scheduler,
     Sensor,
+    SystemCondition,
     SystemFlag,
+    Timer,
     UnauthorizedUser,
     UnsuccessfulRequest,
     Websocket,
+    WestGroup,
     WiserByFellerAPI,
 )
 from aiowiserbyfeller.const import LOAD_SUBTYPE_ONOFF_DTO, LOAD_TYPE_ONOFF
@@ -110,6 +114,13 @@ class WiserData:
     clock_drift_seconds: float | None = None
     ntp_config: dict[str, Any] | None = None
     net_state: dict[str, Any] | None = None
+    west_groups: list[WestGroup] = field(default_factory=list)
+    west_group_states: dict[int, dict[str, Any]] = field(default_factory=dict)
+    schedulers: list[Scheduler] = field(default_factory=list)
+    timers: list[Timer] = field(default_factory=list)
+    system_conditions: list[SystemCondition] = field(default_factory=list)
+    scripts: list[dict[str, Any]] = field(default_factory=list)
+    gps_config: dict[str, Any] | None = None
     device_faults: dict[str, dict[tuple[int, str], str]] | None = None
 
 
@@ -174,6 +185,15 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         self._clock_drift_seconds: float | None = None
         self._ntp_config: dict[str, Any] | None = None
         self._net_state: dict[str, Any] | None = None
+        self._west_groups: list[WestGroup] = []
+        self._west_group_states: dict[int, dict[str, Any]] = {}
+        self._schedulers: list[Scheduler] = []
+        self._timers: list[Timer] = []
+        self._system_conditions: list[SystemCondition] = []
+        self._scripts: list[dict[str, Any]] = []
+        self._gps_config: dict[str, Any] | None = None
+        self._gps_supported: bool = True
+        self._future_caps_loaded = False
         self._device_faults: dict[str, dict[tuple[int, str], str]] | None = None
         self._touch_displays: dict[str, dict[str, Any]] | None = None
         self._hvac_group_operations: dict[int, str] | None = None
@@ -229,6 +249,13 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
             clock_drift_seconds=self._clock_drift_seconds,
             ntp_config=self._ntp_config,
             net_state=self._net_state,
+            west_groups=list(self._west_groups),
+            west_group_states=dict(self._west_group_states),
+            schedulers=list(self._schedulers),
+            timers=list(self._timers),
+            system_conditions=list(self._system_conditions),
+            scripts=list(self._scripts),
+            gps_config=self._gps_config,
             device_faults=self._device_faults,
         )
 
@@ -392,6 +419,106 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
     def net_state(self) -> dict[str, Any] | None:
         """Redacted network state summary."""
         return self._net_state
+
+    @property
+    def west_groups(self) -> list[WestGroup]:
+        """Weather protection groups (empty when unsupported or unconfigured)."""
+        return self._west_groups
+
+    @property
+    def west_group_states(self) -> dict[int, dict[str, Any]]:
+        """Live WebSocket state payloads for weather protection groups."""
+        return self._west_group_states
+
+    @property
+    def schedulers(self) -> list[Scheduler]:
+        """Gateway schedulers (empty when unsupported or unconfigured)."""
+        return self._schedulers
+
+    @property
+    def timers(self) -> list[Timer]:
+        """Gateway timers (empty when unsupported or unconfigured)."""
+        return self._timers
+
+    @property
+    def system_conditions(self) -> list[SystemCondition]:
+        """Gateway system conditions (empty when unsupported or unconfigured)."""
+        return self._system_conditions
+
+    @property
+    def scripts(self) -> list[dict[str, Any]]:
+        """Gateway Lua/automation scripts (empty when unsupported or unconfigured)."""
+        return self._scripts
+
+    @property
+    def gps_config(self) -> dict[str, Any] | None:
+        """GPS time config from /api/time/gpsconfig (firmware >= 6.0.49)."""
+        return self._gps_config
+
+    async def async_set_scheduler_enabled(
+        self, scheduler_id: int, enabled: bool
+    ) -> None:
+        """Enable or disable a gateway scheduler."""
+        try:
+            async with asyncio.timeout(10):
+                await self._api.async_patch_scheduler(
+                    scheduler_id, {"enabled": enabled}
+                )
+        except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="scheduler_update_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        for sched in self._schedulers:
+            if sched.id == scheduler_id:
+                sched.raw_data["enabled"] = enabled
+                break
+        self.async_set_updated_data(self._build_wiser_data())
+
+    async def async_set_timer_enabled(self, timer_id: int, enabled: bool) -> None:
+        """Enable or disable a gateway timer."""
+        try:
+            async with asyncio.timeout(10):
+                await self._api.async_patch_timer(timer_id, {"enabled": enabled})
+        except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="timer_update_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        for timer in self._timers:
+            if timer.id == timer_id:
+                timer.raw_data["enabled"] = enabled
+                break
+        self.async_set_updated_data(self._build_wiser_data())
+
+    async def async_set_cover_protection(
+        self, load_id: int, action: str | int, duration: int
+    ) -> dict[str, Any]:
+        """Apply motor load protection action via /api/loads/{id}/ctrl/protection."""
+        try:
+            async with asyncio.timeout(10):
+                return await self._api.async_set_load_protection(
+                    load_id, action, duration
+                )
+        except ClientResponseError as err:
+            if err.status == 404:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="cover_protection_unsupported",
+                ) from err
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="cover_protection_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="cover_protection_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
 
     @property
     def device_faults(self) -> dict[str, dict[tuple[int, str], str]] | None:
@@ -1262,6 +1389,16 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
             self._system_flags.append(SystemFlag(flag_data, self._api.auth))
         return True
 
+    def _ws_handle_westgroup(self, wg_data: Any) -> bool:
+        """Apply a westgroup WebSocket event. Return True if state changed."""
+        if not isinstance(wg_data, dict):
+            return False
+        wg_id = wg_data.get("id")
+        if wg_id is None:
+            return False
+        self._west_group_states[int(wg_id)] = wg_data
+        return True
+
     def _ws_handle_device_fault(self, dev_data: Any) -> bool:
         """Apply a device fault WebSocket event. Return True if state changed."""
         _LOGGER.debug("Websocket device fault received: %s", dev_data)
@@ -1377,11 +1514,7 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         ):
             changed = self._ws_handle_device_fault(data["device"])
         elif "westgroup" in data:
-            # Data updates are handled in the sensor domain.
-            _LOGGER.debug(
-                "Websocket westgroup data update received: %s", data.get("westgroup")
-            )
-            return
+            changed = self._ws_handle_westgroup(data.get("westgroup"))
         elif "button" in data:
             self._ws_handle_button(data.get("button"))
             return  # button events don't update entity state
@@ -1800,6 +1933,60 @@ class WiserCoordinator(DataUpdateCoordinator[WiserData]):
         await self._async_update_devices_info()
         await self._async_update_devices_last_seen()
         await self._async_update_medium_diagnostics()
+        await self._async_update_optional_features()
+
+    async def _async_update_optional_features(self) -> None:
+        """Gracefully fetch optional/future API endpoints (404-tolerant, zero clutter)."""
+        if self._gps_supported:
+            try:
+                async with asyncio.timeout(10):
+                    gps = await self._api.async_get_time_gps_config()
+                if isinstance(gps, dict):
+                    self._gps_config = gps
+            except ClientResponseError as err:
+                if err.status == 404:
+                    self._gps_supported = False
+                    _LOGGER.debug(
+                        "GPS time config endpoint unsupported (404); disabling probe"
+                    )
+                else:
+                    _LOGGER.debug("Unable to fetch GPS time config: %s", err)
+            except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+                _LOGGER.debug("Unable to fetch GPS time config: %s", err)
+
+        if self._future_caps_loaded:
+            return
+        self._future_caps_loaded = True
+
+        await self._async_fetch_optional_list(
+            "_west_groups", self._api.async_get_westgroups
+        )
+        await self._async_fetch_optional_list(
+            "_schedulers", self._api.async_get_schedulers
+        )
+        await self._async_fetch_optional_list("_timers", self._api.async_get_timers)
+        await self._async_fetch_optional_list(
+            "_system_conditions", self._api.async_get_system_conditions
+        )
+        await self._async_fetch_optional_list("_scripts", self._api.async_get_scripts)
+
+    async def _async_fetch_optional_list(
+        self, attr: str, fetcher: Callable[[], Any]
+    ) -> None:
+        """Fetch an optional list endpoint, falling back to [] on error or 404."""
+        try:
+            async with asyncio.timeout(10):
+                result = await fetcher()
+            setattr(self, attr, result if isinstance(result, list) else [])
+        except ClientResponseError as err:
+            if err.status == 404:
+                _LOGGER.debug("Optional endpoint for %s unsupported (404)", attr)
+            else:
+                _LOGGER.debug("Unable to fetch %s: %s", attr, err)
+            setattr(self, attr, [])
+        except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+            _LOGGER.debug("Unable to fetch %s: %s", attr, err)
+            setattr(self, attr, [])
 
     async def _async_update_devices_last_seen(self) -> None:
         """Refresh per-device last_seen values via lightweight /api/devices call."""

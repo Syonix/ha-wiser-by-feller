@@ -254,3 +254,31 @@ unassign_scene_flag:
           filter:
             - integration: wiser_by_feller
               domain: switch
+
+set_cover_protection:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          filter:
+            - integration: wiser_by_feller
+              domain: cover
+
+    action:
+      required: true
+      selector:
+        select:
+          options:
+            - "up"
+            - "down"
+            - "stop"
+          custom_value: true
+
+    duration:
+      required: true
+      selector:
+        number:
+          min: 0
+          mode: box
+          unit_of_measurement: s

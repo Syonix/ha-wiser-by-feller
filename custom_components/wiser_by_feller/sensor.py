@@ -297,6 +297,9 @@ async def async_setup_entry(
     if coordinator.ntp_config is not None:
         entities.append(WiserNtpSyncedEntity(coordinator))
 
+    if coordinator.gps_config is not None:
+        entities.append(WiserGpsTimeStatusEntity(coordinator))
+
     entities.extend(
         WiserDeviceLastSeenEntity(coordinator, device)
         for device in coordinator.devices.values()
@@ -378,6 +381,27 @@ async def async_setup_entry(
 
     if entities:
         async_add_entities(entities)
+
+    _register_gps_time_sensor_sync(entry, coordinator, async_add_entities)
+
+
+def _register_gps_time_sensor_sync(
+    entry: WiserConfigEntry,
+    coordinator: WiserCoordinator,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Register WiserGpsTimeStatusEntity dynamically once gps_config arrives."""
+    gps_added = False
+
+    @callback
+    def _sync_gps_time_sensor() -> None:
+        nonlocal gps_added
+        if not gps_added and coordinator.gps_config is not None:
+            gps_added = True
+            async_add_entities([WiserGpsTimeStatusEntity(coordinator)])
+
+    _sync_gps_time_sensor()
+    entry.async_on_unload(coordinator.async_add_listener(_sync_gps_time_sensor))
 
 
 def _build_hvac_valve_entities(
@@ -548,6 +572,32 @@ class WiserNtpSyncedEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity):
         if ntp is None or ntp.get("synced") is None:
             return None
         return "synced" if ntp["synced"] else "unsynced"
+
+
+class WiserGpsTimeStatusEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity):
+    """Diagnostic sensor reporting GPS time synchronization config status."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["enabled", "disabled"]
+    _attr_entity_registry_enabled_default = False
+    _attr_has_entity_name = True
+    _attr_translation_key = "gps_time_status"
+
+    def __init__(self, coordinator: WiserCoordinator) -> None:
+        """Set up the GPS time status sensor."""
+        super().__init__(coordinator)
+        serial = gateway_identifier(coordinator)
+        self._attr_unique_id = f"{slugify(serial, separator='_')}_gps_time_status"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
+
+    @property
+    def native_value(self) -> str | None:
+        """Return 'enabled', 'disabled', or None if unknown."""
+        gps = self.coordinator.gps_config
+        if gps is None or gps.get("enabled") is None:
+            return None
+        return "enabled" if gps["enabled"] else "disabled"
 
 
 class WiserLastRebootEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity):

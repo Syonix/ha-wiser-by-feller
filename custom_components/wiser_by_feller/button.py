@@ -8,12 +8,18 @@ from typing import Any
 from aiowiserbyfeller import Device, Hvac, HvacGroup, Job, Load
 from aiowiserbyfeller.const import BUTTON_ON, EVENT_CLICK
 from aiowiserbyfeller.enum import BlinkPattern
-from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
+from homeassistant.components.button import (
+    DOMAIN as BUTTON_DOMAIN,
+    ButtonDeviceClass,
+    ButtonEntity,
+)
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from slugify import slugify
 
 from .climate import WiserHvacGroupDeviceEntity, resolve_room
 from .const import DOMAIN, HA_BLUE
@@ -92,6 +98,42 @@ async def async_setup_entry(
 
     if entities:
         async_add_entities(entities)
+
+    gw_id = gateway_identifier(coordinator)
+    known_script_keys: set[tuple[str, str]] = set()
+
+    @callback
+    def _sync_script_buttons() -> None:
+        """Add/remove start and stop button entities for installed scripts."""
+        script_names = {
+            str(script["name"])
+            for script in coordinator.scripts
+            if isinstance(script, dict) and script.get("name")
+        }
+        desired = {
+            (name, action) for name in script_names for action in ("start", "stop")
+        }
+        new_keys = desired - known_script_keys
+        if new_keys:
+            known_script_keys.update(new_keys)
+            async_add_entities(
+                WiserScriptButtonEntity(coordinator, name, action)
+                for name, action in sorted(new_keys)
+            )
+        removed_keys = known_script_keys - desired
+        if removed_keys:
+            registry = er.async_get(hass)
+            for name, action in removed_keys:
+                known_script_keys.discard((name, action))
+                slug = slugify(name, separator="_")
+                entity_id = registry.async_get_entity_id(
+                    BUTTON_DOMAIN, DOMAIN, f"{gw_id}_script_{slug}_{action}"
+                )
+                if entity_id is not None:
+                    registry.async_remove(entity_id)
+
+    _sync_script_buttons()
+    entry.async_on_unload(coordinator.async_add_listener(_sync_script_buttons))
 
 
 class WiserPingEntity(WiserEntity, ButtonEntity):
@@ -233,3 +275,32 @@ class WiserJobTriggerEntity(CoordinatorEntity["WiserCoordinator"], ButtonEntity)
     async def async_press(self, **kwargs: Any) -> None:
         """Trigger the standalone Wiser job."""
         await self._job.async_trigger_all()
+
+
+class WiserScriptButtonEntity(CoordinatorEntity["WiserCoordinator"], ButtonEntity):
+    """Button entity to start or stop a Wiser script."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(
+        self, coordinator: WiserCoordinator, script_name: str, action: str
+    ) -> None:
+        """Set up the script action button."""
+        super().__init__(coordinator)
+        self._script_name = script_name
+        self._action = action
+        gw_id = gateway_identifier(coordinator)
+        slug = slugify(script_name, separator="_")
+        self._attr_unique_id = f"{gw_id}_script_{slug}_{action}"
+        self._attr_translation_key = f"script_{action}"
+        self._attr_translation_placeholders = {"name": script_name}
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, gw_id)})
+
+    async def async_press(self, **kwargs: Any) -> None:
+        """Start or stop the script on the µGateway."""
+        if self._action == "start":
+            await self.coordinator.api.async_start_script(self._script_name)
+        else:
+            await self.coordinator.api.async_stop_script(self._script_name)
