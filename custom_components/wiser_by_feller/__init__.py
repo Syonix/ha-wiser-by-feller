@@ -77,7 +77,10 @@ ATTR_CONFIG_ENTRY_ID = "config_entry_id"
 ATTR_DEVICE = "device"
 ATTR_CHANNEL = "channel"
 ATTR_REGISTER_UNMANAGED = "register_unmanaged"
+ATTR_COLOR = "color"
 ATTR_COLOR_OFF = "color_off"
+ATTR_BRIGHTNESS_ON = "brightness_on"
+ATTR_BRIGHTNESS_OFF = "brightness_off"
 ATTR_SYMBOL = "symbol"
 ATTR_VALUE = "value"
 ATTR_NAME = "name"
@@ -103,6 +106,23 @@ def validate_rgb_color(value: Any) -> tuple[int, int, int]:
 
     return rgb[0], rgb[1], rgb[2]
 
+
+STATUS_LIGHT_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_DEVICE): cv.string,
+        vol.Required(ATTR_COLOR, default=(26, 188, 242)): validate_rgb_color,
+        vol.Optional(ATTR_COLOR_OFF): validate_rgb_color,
+        vol.Required(ATTR_CHANNEL, default="0"): vol.All(
+            vol.Coerce(str), vol.In(["0", "1", "2", "3"])
+        ),
+        vol.Required(ATTR_BRIGHTNESS_ON, default=100): vol.All(
+            vol.Coerce(int), vol.Range(min=0, max=100)
+        ),
+        vol.Optional(ATTR_BRIGHTNESS_OFF): vol.All(
+            vol.Coerce(int), vol.Range(min=0, max=100)
+        ),
+    }
+)
 
 SET_BUTTON_LED_OVERRIDE_SCHEMA = vol.Schema(
     {
@@ -579,7 +599,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         flag_values = await coordinator.async_unassign_scene_flag(job_id, flag_id)
         return {"job_id": job_id, "flag_values": flag_values}
 
-    hass.services.async_register(DOMAIN, SERVICE_STATUS_LIGHT, handle_status_light)
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_STATUS_LIGHT,
+        handle_status_light,
+        schema=STATUS_LIGHT_SCHEMA,
+    )
     hass.services.async_register(
         DOMAIN,
         SERVICE_SET_BUTTON_LED_OVERRIDE,
@@ -703,8 +728,10 @@ async def async_setup_firmware_deployment(
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     coordinator: WiserCoordinator = entry.runtime_data
-    await coordinator.ws_close()
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unload_ok:
+        await coordinator.ws_close()
+    return unload_ok
 
 
 async def async_remove_stale_devices(
