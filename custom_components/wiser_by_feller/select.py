@@ -9,7 +9,6 @@ import logging
 from aiohttp import ClientError, ClientResponseError
 from aiowiserbyfeller import HvacGroup, UnsuccessfulRequest
 from homeassistant.components.select import SelectEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -20,7 +19,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
 
 from .const import DOMAIN
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,7 +51,7 @@ OPERATIONS: dict[str, str] = {
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Wiser select entities."""

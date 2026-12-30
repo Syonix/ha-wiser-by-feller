@@ -11,13 +11,12 @@ from homeassistant.components.number import (
     NumberEntityDescription,
     NumberMode,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import UNIT_PARTS_PER_MILLION
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserTouchDisplayEntity
 
 PARALLEL_UPDATES = 1
@@ -69,22 +68,23 @@ TOUCH_DISPLAY_NUMBERS: tuple[TouchDisplayNumberDescription, ...] = (
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Wiser number entities."""
     coordinator: WiserCoordinator = entry.runtime_data
 
     assert coordinator.devices is not None
-    entities = [
-        WiserTouchDisplayNumberEntity(
-            coordinator, coordinator.devices[device_id], description
+    entities = []
+    for device_id, config in (coordinator.touch_displays or {}).items():
+        device = coordinator.devices.get(device_id)
+        if device is None:
+            continue
+        entities.extend(
+            WiserTouchDisplayNumberEntity(coordinator, device, description)
+            for description in TOUCH_DISPLAY_NUMBERS
+            if description.key in config
         )
-        for device_id, config in (coordinator.touch_displays or {}).items()
-        if device_id in coordinator.devices
-        for description in TOUCH_DISPLAY_NUMBERS
-        if description.key in config
-    ]
 
     if entities:
         async_add_entities(entities)

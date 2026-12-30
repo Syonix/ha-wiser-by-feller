@@ -84,22 +84,26 @@ class WiserEntity(CoordinatorEntity["WiserCoordinator"]):
         if self._device is None:
             return None
 
-        model_id = (
-            f"{self._device.c['comm_ref']} + {self._device.a['comm_ref']}"
-            if self._device.c["comm_ref"] != self._device.a["comm_ref"]
-            else self._device.a["comm_ref"]
-        )
+        c_data = self._device.c if isinstance(self._device.c, dict) else {}
+        a_data = self._device.a if isinstance(self._device.a, dict) else {}
+        c_ref = c_data.get("comm_ref")
+        a_ref = a_data.get("comm_ref")
+        if c_ref and a_ref and c_ref != a_ref:
+            model_id: str | None = f"{c_ref} + {a_ref}"
+        else:
+            model_id = a_ref or c_ref
         model = (
             self._device.a_name
             if self._device.c_name in self._device.a_name
             else f"{self._device.c_name} + {self._device.a_name}"
         )
-        firmware = (
-            f"{self._device.c['fw_version']} (Controls) / {self._device.a['fw_version']} (Actuator)"
-            if self._device.c["fw_version"] != self._device.a["fw_version"]
-            else self._device.a["fw_version"]
-        )
-        area = None if self._room is None else self._room["name"]
+        c_fw = c_data.get("fw_version")
+        a_fw = a_data.get("fw_version")
+        if c_fw and a_fw and c_fw != a_fw:
+            firmware: str | None = f"{c_fw} (Controls) / {a_fw} (Actuator)"
+        else:
+            firmware = a_fw or c_fw
+        area = None if self._room is None else self._room.get("name")
         info = DeviceInfo(
             identifiers={
                 (
@@ -121,8 +125,8 @@ class WiserEntity(CoordinatorEntity["WiserCoordinator"]):
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated entity data from the coordinator."""
-        if self._load is not None and self.coordinator.states is not None:
-            self._load.raw_state = self.coordinator.states.get(self._load.id)
+        if self._load is not None and self.coordinator.load_states is not None:
+            self._load.raw_state = self.coordinator.load_states.get(self._load.id)
         self.async_write_ha_state()
 
 

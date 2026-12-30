@@ -528,7 +528,7 @@ async def test_temperature_sensor_excluded_when_assigned_to_hvac(
     # Mark this device as assigned thermostat
     mock_coordinator.sensors = {temp_sensor.id: temp_sensor}
     mock_coordinator.devices = {device.id: device}
-    mock_coordinator.states = {temp_sensor.id: {}}
+    mock_coordinator.sensor_states = {temp_sensor.id: {}}
     mock_coordinator.assigned_thermostats = {device.id: 10}  # assigned to group 10
     mock_coordinator.gateway_api_major_version = 6
 
@@ -568,7 +568,7 @@ async def test_ntc_sensor_created_when_assigned_to_hvac(
 
     mock_coordinator.sensors = {163: room_sensor, 166: ntc_sensor}
     mock_coordinator.devices = {device.id: device}
-    mock_coordinator.states = {}
+    mock_coordinator.sensor_states = {}
     mock_coordinator.assigned_thermostats = {device.id: 10}
 
     mock_config_entry.add_to_hass(hass)
@@ -613,7 +613,7 @@ async def test_sensor_unique_id_migration(hass, mock_config_entry, mock_coordina
 
     mock_coordinator.sensors = {163: room_sensor, 166: ntc_sensor}
     mock_coordinator.devices = {device.id: device}
-    mock_coordinator.states = {}
+    mock_coordinator.sensor_states = {}
 
     mock_config_entry.add_to_hass(hass)
     ent_reg = er.async_get(hass)
@@ -700,3 +700,49 @@ def test_const_unit_parts_per_million_legacy_ha():
             assert reloaded.UNIT_PARTS_PER_MILLION == CONCENTRATION_PARTS_PER_MILLION
     finally:
         importlib.reload(const_mod)
+
+
+# ── missing gateway fallback (PR #105) ───────────────────────────────────────
+
+
+async def test_sensor_setup_missing_gateway_uses_title_fallback(
+    hass, mock_config_entry, mock_coordinator, caplog
+):
+    """When gateway is None, sensor setup logs a warning and falls back to entry title."""
+    mock_coordinator.gateway = None
+    mock_coordinator.sensor_states = {}
+    mock_coordinator.devices = {}
+    mock_coordinator.rooms = {}
+    mock_coordinator.sensors = {}
+    mock_coordinator.config_entry = mock_config_entry
+    mock_config_entry.add_to_hass(hass)
+
+    with (
+        caplog.at_level("WARNING"),
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    gw_warnings = [
+        r
+        for r in caplog.records
+        if "gateway device is not recognized" in r.message.lower()
+        and "sensor" in r.message.lower()
+    ]
+    assert len(gw_warnings) == 1
+
+    ent_reg = er.async_get(hass)
+    assert (
+        ent_reg.async_get_entity_id("sensor", DOMAIN, "test_wiser_last_reboot")
+        is not None
+    )
+    assert (
+        ent_reg.async_get_entity_id("sensor", DOMAIN, "test_wiser_flash_free")
+        is not None
+    )
