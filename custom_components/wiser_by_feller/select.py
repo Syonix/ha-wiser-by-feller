@@ -38,6 +38,10 @@ CHANNELS: dict[str, str | None] = {
     CHANNEL_PREVIEW: "PREVIEW",
 }
 
+# The Feller cloud can also assign named official channels, e.g. "SELL_2_3_0".
+# The µGateway's own web interface detects them by this substring as well.
+OFFICIAL_CHANNEL_MARKER = "SELL"
+
 OPERATION_HEATING_AND_COOLING = "heating_and_cooling"
 OPERATION_HEATING_ONLY = "heating_only"
 OPERATION_COOLING_ONLY = "cooling_only"
@@ -97,6 +101,13 @@ async def _async_supports_release_channel(coordinator: WiserCoordinator) -> bool
     return True
 
 
+def _release_channel_option(target: str | None) -> str | None:
+    """Return the select option of a target name, None if it is unknown."""
+    if target is not None and OFFICIAL_CHANNEL_MARKER in target:
+        return CHANNEL_OFFICIAL
+    return next((option for option, name in CHANNELS.items() if name == target), None)
+
+
 def _release_channel_unique_id(coordinator: WiserCoordinator) -> str:
     assert coordinator.gateway is not None
     serial = coordinator.gateway.combined_serial_number
@@ -127,6 +138,7 @@ class WiserReleaseChannelEntity(SelectEntity):
         """Set up the entity."""
         assert coordinator.gateway is not None
         self.coordinator = coordinator
+        self._unknown_target: str | None = None
         serial = coordinator.gateway.combined_serial_number
         self._attr_unique_id = _release_channel_unique_id(coordinator)
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
@@ -142,16 +154,29 @@ class WiserReleaseChannelEntity(SelectEntity):
             return
 
         self._attr_available = True
-        self._attr_current_option = next(
-            (option for option, name in CHANNELS.items() if name == target), None
-        )
-        if self._attr_current_option is None:
+        self._set_target(target)
+
+    def _set_target(self, target: str | None) -> None:
+        """Set the state from a target name."""
+        self._attr_current_option = _release_channel_option(target)
+        # Several target names map to the official option, so expose the actual one.
+        self._attr_extra_state_attributes = {"target_name": target}
+        unknown_target = target if self._attr_current_option is None else None
+        if unknown_target is not None and unknown_target != self._unknown_target:
             _LOGGER.warning("Unknown firmware release channel: %s", target)
+        self._unknown_target = unknown_target
 
     async def async_select_option(self, option: str) -> None:
-        """Change the release channel."""
+        """Change the release channel.
+
+        If the option is already active, nothing is written, as this would replace
+        a named official channel. The state is only polled hourly, so check first.
+        """
         try:
-            await self.coordinator.api.async_set_updates_channel(CHANNELS[option])
+            target = await self.coordinator.api.async_get_updates_channel()
+            if _release_channel_option(target) != option:
+                target = CHANNELS[option]
+                await self.coordinator.api.async_set_updates_channel(target)
         except REQUEST_ERRORS as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -159,7 +184,7 @@ class WiserReleaseChannelEntity(SelectEntity):
                 translation_placeholders={"error": str(err)},
             ) from err
 
-        self._attr_current_option = option
+        self._set_target(target)
         self.async_write_ha_state()
 
 

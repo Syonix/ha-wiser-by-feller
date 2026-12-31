@@ -28,7 +28,8 @@ def _make_coordinator(channel: str | None = "PREVIEW") -> MagicMock:
 
 
 @pytest.mark.parametrize(
-    ("target", "option"), [("PREVIEW", "preview"), (None, "official")]
+    ("target", "option"),
+    [("PREVIEW", "preview"), (None, "official"), ("SELL_2_3_0", "official")],
 )
 async def test_release_channel_state(target, option):
     """The µGateway channel maps to a select option."""
@@ -39,6 +40,25 @@ async def test_release_channel_state(target, option):
     assert entity.unique_id == "018634_b_000342_release_channel"
     assert entity.available is True
     assert entity.current_option == option
+    assert entity.extra_state_attributes == {"target_name": target}
+
+
+async def test_release_channel_unknown_logged_on_change(caplog):
+    """An unknown channel is only logged again when it changes."""
+    coord = _make_coordinator("FOO")
+    entity = WiserReleaseChannelEntity(coord)
+
+    await entity.async_update()
+    await entity.async_update()
+
+    assert entity.available is True
+    assert entity.current_option is None
+    assert caplog.text.count("Unknown firmware release channel: FOO") == 1
+
+    coord.api.async_get_updates_channel.return_value = "BAR"
+    await entity.async_update()
+
+    assert caplog.text.count("Unknown firmware release channel: BAR") == 1
 
 
 async def test_release_channel_unavailable_on_error():
@@ -62,6 +82,24 @@ async def test_release_channel_select():
 
     coord.api.async_set_updates_channel.assert_awaited_once_with(None)
     assert entity.current_option == "official"
+    assert entity.extra_state_attributes == {"target_name": None}
+
+
+@pytest.mark.parametrize(
+    ("target", "option"),
+    [("SELL_2_3_0", "official"), (None, "official"), ("PREVIEW", "preview")],
+)
+async def test_release_channel_select_active_option(target, option):
+    """Selecting the active option keeps the target name on the µGateway."""
+    coord = _make_coordinator(target)
+    entity = WiserReleaseChannelEntity(coord)
+    entity.async_write_ha_state = MagicMock()
+
+    await entity.async_select_option(option)
+
+    coord.api.async_set_updates_channel.assert_not_awaited()
+    assert entity.current_option == option
+    assert entity.extra_state_attributes == {"target_name": target}
 
 
 async def test_release_channel_select_refused():
@@ -72,6 +110,18 @@ async def test_release_channel_select_refused():
 
     with pytest.raises(HomeAssistantError):
         await entity.async_select_option("official")
+
+
+async def test_release_channel_select_read_error():
+    """Nothing is written if the active channel cannot be read."""
+    coord = _make_coordinator()
+    coord.api.async_get_updates_channel.side_effect = UnsuccessfulRequest("no")
+    entity = WiserReleaseChannelEntity(coord)
+
+    with pytest.raises(HomeAssistantError):
+        await entity.async_select_option("official")
+
+    coord.api.async_set_updates_channel.assert_not_awaited()
 
 
 def _not_found() -> ClientResponseError:
