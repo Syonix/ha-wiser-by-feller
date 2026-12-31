@@ -60,7 +60,7 @@ def coordinator(hass):
     coord._devices = {DEVICE_ID: _make_device()}
     coord._loads = {11: _make_load(1), 10: _make_load(0)}
     coord._rooms = {}
-    coord.async_set_updated_data = MagicMock()
+    coord.async_update_listeners = MagicMock()
     return coord
 
 
@@ -120,7 +120,7 @@ async def test_websocket_fault_events(hass, coordinator):
         registry.async_get_issue(DOMAIN, f"device_fault_{DEVICE_ID}_0_over_current")
         is None
     )
-    assert coordinator.async_set_updated_data.call_count == 2
+    assert coordinator.async_update_listeners.call_count == 2
 
 
 async def test_websocket_fault_ignored_without_fault_memory(coordinator):
@@ -140,7 +140,7 @@ async def test_websocket_fault_ignored_without_fault_memory(coordinator):
     )
 
     assert coordinator.device_faults is None
-    coordinator.async_set_updated_data.assert_not_called()
+    coordinator.async_update_listeners.assert_not_called()
 
 
 async def test_fault_entity_state(coordinator):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
@@ -36,6 +36,7 @@ from homeassistant.const import (
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     EntityCategory,
     UnitOfInformation,
     UnitOfSpeed,
@@ -354,10 +355,10 @@ class WiserSystemHealthEntity(CoordinatorEntity["WiserCoordinator"], SensorEntit
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
-        super()._handle_coordinator_update()
         self._attr_native_value = self.entity_description.value_fn(
             self.coordinator.system_health or {}
         )
+        super()._handle_coordinator_update()
 
 
 class WiserLastRebootEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity):
@@ -378,21 +379,32 @@ class WiserLastRebootEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity)
         self._attr_has_entity_name = True
 
     @property
-    def native_value(self) -> datetime:
+    def native_value(self) -> datetime | None:
         """Return the value reported by the sensor.
 
         The API returns seconds since reboot. If we ingest that in HA, we have a state change each second,
-        which is not ideal. Therefore, we calculate the timestamp of the last reboot. We return the new value only,
-        if it differs more than the configured threshold.
+        which is not ideal. Therefore, we calculate the timestamp of the last reboot anchored to when
+        system health was fetched, and return the new value only if it differs more than the configured
+        threshold.
         """
-        assert self.coordinator.system_health is not None
-        new_value = dt_util.utcnow() - dt_util.dt.timedelta(
-            seconds=self.coordinator.system_health["uptime"]
+        system_health = self.coordinator.system_health
+        if not system_health or system_health.get("uptime") is None:
+            return None
+
+        reference_time = (
+            self.coordinator.system_health_updated_at
+            if self.coordinator.system_health_updated_at is not None
+            else dt_util.utcnow()
         )
+        new_value = reference_time - timedelta(seconds=system_health["uptime"])
 
         if self.hass:
             current = self.hass.states.get(self.entity_id)
-            if current and current.state not in (None, STATE_UNAVAILABLE):
+            if current and current.state not in (
+                None,
+                STATE_UNAVAILABLE,
+                STATE_UNKNOWN,
+            ):
                 try:
                     current_value = datetime.fromisoformat(current.state)
                     if (

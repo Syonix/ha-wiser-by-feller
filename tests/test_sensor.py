@@ -1,6 +1,6 @@
 """Tests for sensor platform entities."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 import logging
 from unittest.mock import MagicMock, patch
 
@@ -20,7 +20,14 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import PERCENTAGE, UnitOfRatio, UnitOfSpeed, UnitOfTemperature
+from homeassistant.const import (
+    PERCENTAGE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    UnitOfRatio,
+    UnitOfSpeed,
+    UnitOfTemperature,
+)
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 
@@ -63,6 +70,7 @@ def _make_coordinator(gateway_sn="20012161", api_version=6, system_health=None):
         "max_tasks": 25,
         "core_temp": 41.5,
     }
+    coord.system_health_updated_at = None
     coord.assigned_thermostats = {}
     return coord
 
@@ -266,6 +274,26 @@ async def test_sensor_setup_entry_without_gateway_adds_gateway_and_weather_senso
         WiserRainSensorEntity,
         WiserHailSensorEntity,
     }.issubset(weather_entities)
+
+
+def test_system_health_entity_updates_value_before_writing_state():
+    """Coordinator updates refresh native_value before writing HA state."""
+    coord = _make_coordinator()
+    desc = next(d for d in GW_SENSORS if d.key == "mem_free")
+    entity = WiserSystemHealthEntity(coord, desc)
+    assert entity.native_value == 80688
+
+    coord.system_health = {"mem_free": 99999}
+    written_values = []
+
+    with patch.object(
+        entity,
+        "async_write_ha_state",
+        side_effect=lambda: written_values.append(entity.native_value),
+    ):
+        entity._handle_coordinator_update()
+
+    assert written_values == [99999]
 
 
 # ── WiserTemperatureSensorEntity ──────────────────────────────────────────────
@@ -652,3 +680,74 @@ def test_last_reboot_hysteresis_prevents_update():
     coord.system_health["uptime"] = 3600
     first_value = entity.native_value
     assert isinstance(first_value, datetime)
+
+
+def test_last_reboot_does_not_drift_when_system_health_is_stale():
+    """Stale system_health must not drift as wall-clock time advances."""
+    coord = _make_coordinator()
+    coord.system_health = {"uptime": 3600}
+    coord.system_health_updated_at = datetime(2026, 12, 31, 10, 0, 0, tzinfo=UTC)
+
+    entity = WiserLastRebootEntity(coord)
+    entity.entity_id = "sensor.test_last_reboot"
+    entity.hass = MagicMock()
+    entity.hass.states.get.return_value = MagicMock(state="2026-12-31T09:00:00+00:00")
+
+    # Advance wall clock by 10 minutes (> RESTART_DELTA_THRESHOLD) without a fresh poll
+    later = datetime(2026, 12, 31, 10, 10, 0, tzinfo=UTC)
+    with patch(
+        "custom_components.wiser_by_feller.sensor.dt_util.utcnow",
+        return_value=later,
+    ):
+        value = entity.native_value
+
+    assert value == datetime(2026, 12, 31, 9, 0, 0, tzinfo=UTC)
+
+
+def test_last_reboot_hysteresis_absorbs_gateway_uptime_jitter():
+    """Small uptime quantization across fresh polls keeps the existing timestamp."""
+    coord = _make_coordinator()
+    coord.system_health = {"uptime": 3620}
+    coord.system_health_updated_at = datetime(2026, 12, 31, 10, 0, 30, tzinfo=UTC)
+
+    entity = WiserLastRebootEntity(coord)
+    entity.entity_id = "sensor.test_last_reboot"
+    entity.hass = MagicMock()
+    # Implied boot time is 09:00:10Z (delta 10s < 120s threshold)
+    entity.hass.states.get.return_value = MagicMock(state="2026-12-31T09:00:00+00:00")
+
+    assert entity.native_value == datetime(2026, 12, 31, 9, 0, 0, tzinfo=UTC)
+
+
+def test_last_reboot_updates_on_real_reboot():
+    """A real reboot (large uptime drop) updates the timestamp."""
+    coord = _make_coordinator()
+    coord.system_health = {"uptime": 20}
+    coord.system_health_updated_at = datetime(2026, 12, 31, 10, 0, 30, tzinfo=UTC)
+
+    entity = WiserLastRebootEntity(coord)
+    entity.entity_id = "sensor.test_last_reboot"
+    entity.hass = MagicMock()
+    entity.hass.states.get.return_value = MagicMock(state="2026-12-28T08:15:45+00:00")
+
+    assert entity.native_value == datetime(2026, 12, 31, 10, 0, 10, tzinfo=UTC)
+
+
+def test_last_reboot_handles_missing_health_and_unknown_state():
+    """Missing health/uptime returns None; unknown/unavailable HA state is ignored."""
+    coord = _make_coordinator()
+    coord.system_health = None
+    coord.system_health_updated_at = datetime(2026, 12, 31, 10, 0, 0, tzinfo=UTC)
+
+    entity = WiserLastRebootEntity(coord)
+    entity.entity_id = "sensor.test_last_reboot"
+    assert entity.native_value is None
+
+    coord.system_health = {}
+    assert entity.native_value is None
+
+    coord.system_health = {"uptime": 3600}
+    entity.hass = MagicMock()
+    for state_value in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+        entity.hass.states.get.return_value = MagicMock(state=state_value)
+        assert entity.native_value == datetime(2026, 12, 31, 9, 0, 0, tzinfo=UTC)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from types import MappingProxyType
 from typing import Any
@@ -37,6 +37,7 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import (
     DOMAIN,
@@ -109,6 +110,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         self._sensors: dict[int, Any] | None = None
         self._system_flags: list[Any] | None = None
         self._system_health: dict[str, Any] | None = None
+        self._system_health_updated_at: datetime | None = None
         self._hvac_groups: dict[int, Any] | None = None
         self._assigned_thermostats: dict[str, int] = {}
         self._jobs: dict[int, Any] | None = None
@@ -186,6 +188,11 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
     def system_health(self) -> dict | None:
         """A dict containing system health information of the connected µGateway."""
         return self._system_health
+
+    @property
+    def system_health_updated_at(self) -> datetime | None:
+        """Timestamp (UTC) when system health was last fetched from the µGateway."""
+        return self._system_health_updated_at
 
     @property
     def system_flags(self) -> list[SystemFlag] | None:
@@ -854,7 +861,9 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         else:
             _LOGGER.debug("Unsupported websocket data update received: %s", data)
 
-        self.async_set_updated_data(None)
+        # Notify listeners without resetting the periodic poll timer; WebSocket
+        # payloads only carry partial state and never refresh system_health.
+        self.async_update_listeners()
 
     async def async_update_loads(self) -> None:
         """Update Wiser device loads from µGateway."""
@@ -1189,6 +1198,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         """Update Wiser system health from µGateway."""
         _LOGGER.debug("Attempting to update system health from µGateway...")
         self._system_health = await self._api.async_get_system_health()
+        self._system_health_updated_at = dt_util.utcnow()
 
     async def async_update_gateway_info(self) -> None:
         """Update Wiser gateway info from µGateway."""
