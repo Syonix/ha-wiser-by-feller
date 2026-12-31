@@ -377,7 +377,7 @@
       "message": "Die Firmware-Installation wurde nicht innerhalb von 30 Minuten abgeschlossen. Prüfe den Status in der Weboberfläche des µGateway."
     },
     "release_channel_failed": {
-      "message": "Das µGateway hat den Wechsel des Releasekanals abgelehnt: {error}"
+      "message": "Der Releasekanal konnte nicht geändert werden: {error}"
     },
     "touch_display_failed": {
       "message": "Die Touch-Display-Einstellungen konnten nicht geändert werden: {error}"
