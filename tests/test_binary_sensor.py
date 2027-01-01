@@ -56,7 +56,7 @@ def coordinator(hass):
     api.async_get_devices_faults = AsyncMock(return_value=FAULTS)
     with patch("custom_components.wiser_by_feller.coordinator.Websocket"):
         coord = WiserCoordinator(hass, api, "192.168.1.100", "token", {})
-    coord._states = {}
+    coord._load_states = {}
     coord._devices = {DEVICE_ID: _make_device()}
     coord._loads = {11: _make_load(1), 10: _make_load(0)}
     coord._rooms = {}

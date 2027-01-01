@@ -1,6 +1,7 @@
 """Tests for sensor platform entities."""
 
 from datetime import datetime
+import importlib
 import logging
 from unittest.mock import MagicMock, patch
 
@@ -20,10 +21,17 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import PERCENTAGE, UnitOfRatio, UnitOfSpeed, UnitOfTemperature
+from homeassistant.const import (
+    CONCENTRATION_PARTS_PER_MILLION,
+    PERCENTAGE,
+    UnitOfRatio,
+    UnitOfSpeed,
+    UnitOfTemperature,
+)
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 
+from custom_components.wiser_by_feller import const as const_mod
 from custom_components.wiser_by_feller.const import DOMAIN
 from custom_components.wiser_by_feller.coordinator import WiserCoordinator
 from custom_components.wiser_by_feller.sensor import (
@@ -520,7 +528,7 @@ async def test_temperature_sensor_excluded_when_assigned_to_hvac(
     # Mark this device as assigned thermostat
     mock_coordinator.sensors = {temp_sensor.id: temp_sensor}
     mock_coordinator.devices = {device.id: device}
-    mock_coordinator.states = {temp_sensor.id: {}}
+    mock_coordinator.sensor_states = {temp_sensor.id: {}}
     mock_coordinator.assigned_thermostats = {device.id: 10}  # assigned to group 10
     mock_coordinator.gateway_api_major_version = 6
 
@@ -560,7 +568,7 @@ async def test_ntc_sensor_created_when_assigned_to_hvac(
 
     mock_coordinator.sensors = {163: room_sensor, 166: ntc_sensor}
     mock_coordinator.devices = {device.id: device}
-    mock_coordinator.states = {}
+    mock_coordinator.sensor_states = {}
     mock_coordinator.assigned_thermostats = {device.id: 10}
 
     mock_config_entry.add_to_hass(hass)
@@ -605,7 +613,7 @@ async def test_sensor_unique_id_migration(hass, mock_config_entry, mock_coordina
 
     mock_coordinator.sensors = {163: room_sensor, 166: ntc_sensor}
     mock_coordinator.devices = {device.id: device}
-    mock_coordinator.states = {}
+    mock_coordinator.sensor_states = {}
 
     mock_config_entry.add_to_hass(hass)
     ent_reg = er.async_get(hass)
@@ -652,3 +660,89 @@ def test_last_reboot_hysteresis_prevents_update():
     coord.system_health["uptime"] = 3600
     first_value = entity.native_value
     assert isinstance(first_value, datetime)
+
+
+def test_last_reboot_returns_none_when_system_health_missing():
+    """WiserLastRebootEntity.native_value returns None when system_health is None."""
+    coord = _make_coordinator()
+    coord.system_health = None
+    entity = WiserLastRebootEntity(coord)
+    entity.hass = None
+    assert entity.native_value is None
+
+
+def test_last_reboot_returns_none_when_uptime_missing():
+    """WiserLastRebootEntity.native_value returns None when uptime key is absent."""
+    coord = _make_coordinator()
+    coord.system_health = {}
+    entity = WiserLastRebootEntity(coord)
+    entity.hass = None
+    assert entity.native_value is None
+
+
+def test_last_reboot_handles_zero_uptime():
+    """WiserLastRebootEntity.native_value handles uptime == 0."""
+    coord = _make_coordinator()
+    coord.system_health = {"uptime": 0}
+    entity = WiserLastRebootEntity(coord)
+    entity.hass = None
+    assert isinstance(entity.native_value, datetime)
+
+
+def test_const_unit_parts_per_million_legacy_ha():
+    """UNIT_PARTS_PER_MILLION falls back to CONCENTRATION_PARTS_PER_MILLION on HA <2026.7."""
+    try:
+        with (
+            patch("homeassistant.const.MAJOR_VERSION", 2026),
+            patch("homeassistant.const.MINOR_VERSION", 6),
+        ):
+            reloaded = importlib.reload(const_mod)
+            assert reloaded.UNIT_PARTS_PER_MILLION == CONCENTRATION_PARTS_PER_MILLION
+    finally:
+        importlib.reload(const_mod)
+
+
+# ── missing gateway fallback (PR #105) ───────────────────────────────────────
+
+
+async def test_sensor_setup_missing_gateway_uses_title_fallback(
+    hass, mock_config_entry, mock_coordinator, caplog
+):
+    """When gateway is None, sensor setup logs a warning and falls back to entry title."""
+    mock_coordinator.gateway = None
+    mock_coordinator.sensor_states = {}
+    mock_coordinator.devices = {}
+    mock_coordinator.rooms = {}
+    mock_coordinator.sensors = {}
+    mock_coordinator.config_entry = mock_config_entry
+    mock_config_entry.add_to_hass(hass)
+
+    with (
+        caplog.at_level("WARNING"),
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    gw_warnings = [
+        r
+        for r in caplog.records
+        if "gateway device is not recognized" in r.message.lower()
+        and "sensor" in r.message.lower()
+    ]
+    assert len(gw_warnings) == 1
+
+    ent_reg = er.async_get(hass)
+    assert (
+        ent_reg.async_get_entity_id("sensor", DOMAIN, "test_wiser_last_reboot")
+        is not None
+    )
+    assert (
+        ent_reg.async_get_entity_id("sensor", DOMAIN, "test_wiser_flash_free")
+        is not None
+    )

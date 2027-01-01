@@ -6,11 +6,10 @@ import json
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntry
 
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 
 TO_REDACT = (
     "token",
@@ -26,10 +25,11 @@ TO_REDACT = (
 
 def _coordinator_meta(coordinator: WiserCoordinator) -> dict[str, Any]:
     """Return coordinator runtime/capability metadata useful for debugging."""
-    try:
-        websocket_idle = coordinator._ws.is_idle()  # noqa: SLF001
-    except Exception:  # noqa: BLE001 - diagnostics must never fail
-        websocket_idle = None
+    ws_connected = coordinator.ws_connected
+    websocket_idle = None if ws_connected is None else not ws_connected
+    load_states = coordinator.load_states or {}
+    sensor_states = coordinator.sensor_states or {}
+    hvac_states = coordinator.hvac_states or {}
 
     return {
         "last_update_success": coordinator.last_update_success,
@@ -46,6 +46,7 @@ def _coordinator_meta(coordinator: WiserCoordinator) -> dict[str, Any]:
         "gateway_supports_sensors": coordinator.gateway_supports_sensors,
         "gateway_supports_hvac_groups": coordinator.gateway_supports_hvac_groups,
         "api_host": coordinator.api_host,
+        "websocket_connected": ws_connected,
         "websocket_idle": websocket_idle,
         "counts": {
             "loads": len(coordinator.loads or {}),
@@ -56,14 +57,17 @@ def _coordinator_meta(coordinator: WiserCoordinator) -> dict[str, Any]:
             "hvac_groups": len(coordinator.hvac_groups or {}),
             "jobs": len(coordinator.jobs or {}),
             "managed_buttons": len(coordinator.managed_buttons or {}),
-            "states": len(coordinator.states or {}),
+            "load_states": len(load_states),
+            "sensor_states": len(sensor_states),
+            "hvac_states": len(hvac_states),
+            "states": len(load_states) + len(sensor_states) + len(hvac_states),
             "system_flags": len(coordinator.system_flags or []),
         },
     }
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: WiserConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
     coordinator: WiserCoordinator = entry.runtime_data
@@ -89,17 +93,6 @@ async def async_get_config_entry_diagnostics(
     jobs_json = [job.raw_data for job in (coordinator.jobs or {}).values()]
     system_flags_json = [flag.raw_data for flag in (coordinator.system_flags or [])]
 
-    # coordinator.states merges load/HVAC live values with the full sensor
-    # raw_data (see coordinator.async_update_states). The sensor entries are
-    # identical to the dedicated "sensors" section, so drop them here to avoid
-    # emitting every sensor twice.
-    sensor_ids = set(coordinator.sensors or {})
-    states_json = {
-        state_id: state
-        for state_id, state in (coordinator.states or {}).items()
-        if state_id not in sensor_ids
-    }
-
     return {
         "entry_data": async_redact_data(entry.data, TO_REDACT),
         "coordinator": async_redact_data(_coordinator_meta(coordinator), TO_REDACT),
@@ -107,7 +100,9 @@ async def async_get_config_entry_diagnostics(
         "system_health": async_redact_data(coordinator.system_health or {}, TO_REDACT),
         "system_flags": async_redact_data(system_flags_json, TO_REDACT),
         "loads": async_redact_data(loads_json, TO_REDACT),
-        "states": async_redact_data(states_json, TO_REDACT),
+        "states": async_redact_data(coordinator.load_states or {}, TO_REDACT),
+        "sensor_states": async_redact_data(coordinator.sensor_states or {}, TO_REDACT),
+        "hvac_states": async_redact_data(coordinator.hvac_states or {}, TO_REDACT),
         "rooms": async_redact_data(coordinator.rooms or {}, TO_REDACT),
         "devices": async_redact_data(devices_json, TO_REDACT),
         "scenes": async_redact_data(
@@ -121,7 +116,7 @@ async def async_get_config_entry_diagnostics(
 
 
 async def async_get_device_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry, device: DeviceEntry
+    hass: HomeAssistant, entry: WiserConfigEntry, device: DeviceEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a device."""
     coordinator: WiserCoordinator = entry.runtime_data

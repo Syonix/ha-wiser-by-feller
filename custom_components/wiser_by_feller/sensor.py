@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
@@ -30,7 +30,6 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     LIGHT_LUX,
     PERCENTAGE,
@@ -51,9 +50,10 @@ from homeassistant.util import dt as dt_util
 from slugify import slugify
 
 from .const import DOMAIN, UNIT_PARTS_PER_MILLION
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity
 from .firmware import WiserFirmwareDeploymentCoordinator
+from .util import gateway_identifier
 
 PARALLEL_UPDATES = 0
 _LOGGER = logging.getLogger(__name__)
@@ -172,7 +172,7 @@ def get_sensor_unique_id(sensor: Sensor) -> str | None:
 
 async def _async_migrate_sensor_unique_ids(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     coordinator: WiserCoordinator,
 ) -> None:
     """Migrate sensor unique IDs from the legacy format without channel.
@@ -220,17 +220,9 @@ async def _async_migrate_sensor_unique_ids(
     await er.async_migrate_entries(hass, entry.entry_id, _migrate)
 
 
-def _gateway_identifier(coordinator: WiserCoordinator) -> str:
-    """Return the gateway identifier, falling back to the config entry title."""
-    if coordinator.gateway is not None:
-        return coordinator.gateway.combined_serial_number
-    assert coordinator.config_entry is not None
-    return coordinator.config_entry.title
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Wiser sensor entities."""
@@ -240,7 +232,7 @@ async def async_setup_entry(
     await _async_migrate_sensor_unique_ids(hass, entry, coordinator)
 
     assert coordinator.devices is not None
-    assert coordinator.states is not None
+    assert coordinator.sensor_states is not None
     assert coordinator.rooms is not None
 
     if coordinator.gateway is None:
@@ -272,7 +264,7 @@ async def async_setup_entry(
                 sensor.device,
             )
             continue
-        state = coordinator.states.get(sensor.id)
+        state = coordinator.sensor_states.get(sensor.id)
         if state is not None:
             sensor.raw_data = state
 
@@ -339,7 +331,7 @@ class WiserSystemHealthEntity(CoordinatorEntity["WiserCoordinator"], SensorEntit
     ) -> None:
         """Set up the entity."""
         super().__init__(coordinator, entity_description)
-        self.gateway = _gateway_identifier(coordinator)
+        self.gateway = gateway_identifier(coordinator)
         slugify_gateway = slugify(f"{self.gateway}", separator="_")
         self.entity_description = entity_description
         self._attr_translation_key = entity_description.key
@@ -366,7 +358,7 @@ class WiserLastRebootEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity)
     def __init__(self, coordinator: WiserCoordinator) -> None:
         """Set up the entity."""
         super().__init__(coordinator)
-        self.gateway = _gateway_identifier(coordinator)
+        self.gateway = gateway_identifier(coordinator)
         slugify_gateway = slugify(f"{self.gateway}", separator="_")
         self._attr_translation_key = "last_reboot"
         self._attr_unique_id = self.coordinator_context = (
@@ -378,17 +370,19 @@ class WiserLastRebootEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity)
         self._attr_has_entity_name = True
 
     @property
-    def native_value(self) -> datetime:
+    def native_value(self) -> datetime | None:
         """Return the value reported by the sensor.
 
         The API returns seconds since reboot. If we ingest that in HA, we have a state change each second,
         which is not ideal. Therefore, we calculate the timestamp of the last reboot. We return the new value only,
         if it differs more than the configured threshold.
         """
-        assert self.coordinator.system_health is not None
-        new_value = dt_util.utcnow() - dt_util.dt.timedelta(
-            seconds=self.coordinator.system_health["uptime"]
-        )
+        if self.coordinator.system_health is None:
+            return None
+        uptime = self.coordinator.system_health.get("uptime")
+        if uptime is None:
+            return None
+        new_value = dt_util.utcnow() - timedelta(seconds=uptime)
 
         if self.hass:
             current = self.hass.states.get(self.entity_id)
@@ -429,8 +423,7 @@ class WiserFirmwareDeploymentEntity(
     ) -> None:
         """Set up the entity."""
         super().__init__(deployment)
-        assert coordinator.gateway is not None
-        serial = coordinator.gateway.combined_serial_number
+        serial = gateway_identifier(coordinator)
         self._attr_unique_id = f"{slugify(serial, separator='_')}_firmware_deployment"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
 
@@ -472,8 +465,8 @@ class WiserSensorEntity(WiserEntity):
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
-        if self.coordinator.states is not None:
-            state = self.coordinator.states.get(self._sensor.id)
+        if self.coordinator.sensor_states is not None:
+            state = self.coordinator.sensor_states.get(self._sensor.id)
             if state is not None:
                 self._sensor.raw_data = state
         self.async_write_ha_state()

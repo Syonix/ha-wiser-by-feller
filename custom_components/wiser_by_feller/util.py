@@ -2,11 +2,24 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from aiowiserbyfeller import Device, Load
 from aiowiserbyfeller.const import INPUT_TYPE_BUTTON
 from aiowiserbyfeller.util import parse_wiser_device_fwid
 
 from .const import BUTTON_POSITIONS, SELF_DESCRIBING_FRONT_HW_TYPES
+
+if TYPE_CHECKING:
+    from .coordinator import WiserCoordinator
+
+
+def gateway_identifier(coordinator: WiserCoordinator) -> str:
+    """Return the gateway identifier, falling back to the config entry title."""
+    if coordinator.gateway is not None:
+        return coordinator.gateway.combined_serial_number
+    assert coordinator.config_entry is not None
+    return coordinator.config_entry.title
 
 
 def resolve_load_name(load: Load, room: dict):

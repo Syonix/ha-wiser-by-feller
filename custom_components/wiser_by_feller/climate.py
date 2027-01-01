@@ -13,14 +13,13 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, MANUFACTURER
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity, set_via_gateway
 
 PARALLEL_UPDATES = 0
@@ -39,22 +38,28 @@ def resolve_room(coordinator: WiserCoordinator, group: HvacGroup) -> dict | None
     """
     if coordinator.loads is None or coordinator.rooms is None:
         return None
-    rooms = list({coordinator.loads[loadid].room for loadid in group.loads})
+    rooms = list(
+        {
+            coordinator.loads[loadid].room
+            for loadid in group.loads
+            if loadid in coordinator.loads
+        }
+    )
     rid = rooms[0] if len(rooms) == 1 else None
 
-    return coordinator.rooms[rid] if rid is not None else None
+    return coordinator.rooms.get(rid) if rid is not None else None
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Wiser climate entities."""
     coordinator: WiserCoordinator = entry.runtime_data
 
     assert coordinator.devices is not None
-    assert coordinator.states is not None
+    assert coordinator.hvac_states is not None
     entities: list[ClimateEntity] = []
     for hvac_group in (
         coordinator.hvac_groups.values() if coordinator.hvac_groups is not None else []
@@ -69,7 +74,13 @@ async def async_setup_entry(
         if thermostat is None:
             continue
 
-        hvac_group.raw_state = coordinator.states[hvac_group.id]
+        raw_state = coordinator.hvac_states.get(hvac_group.id)
+        if raw_state is None:
+            _LOGGER.warning(
+                "Skipping HVAC group %s: missing state in coordinator", hvac_group.id
+            )
+            continue
+        hvac_group.raw_state = raw_state
         room = resolve_room(coordinator, hvac_group)
         entities.append(WiserHvacGroupEntity(coordinator, hvac_group, thermostat, room))
 
@@ -92,7 +103,7 @@ class WiserHvacGroupDeviceEntity:
         if self._hvac_group is None:
             return None
 
-        area = None if self._room is None else self._room["name"]
+        area = None if self._room is None else self._room.get("name")
 
         info = DeviceInfo(
             identifiers={
@@ -146,8 +157,10 @@ class WiserHvacGroupEntity(WiserHvacGroupDeviceEntity, WiserEntity, ClimateEntit
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated entity data from the coordinator."""
-        if self.coordinator.states is not None:
-            self._hvac_group.raw_state = self.coordinator.states[self._hvac_group.id]
+        if self.coordinator.hvac_states is not None:
+            raw_state = self.coordinator.hvac_states.get(self._hvac_group.id)
+            if raw_state is not None:
+                self._hvac_group.raw_state = raw_state
         self.async_write_ha_state()
 
     @property

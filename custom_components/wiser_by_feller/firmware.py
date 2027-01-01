@@ -90,7 +90,9 @@ class WiserFirmwareDeploymentCoordinator(
         """Read the deployment status and check for firmware after a restart."""
         try:
             status = await self._api.async_get_updates_status()
-            if status["last_result"] is None and not status["update_in_progress"]:
+            if status.get("last_result") is None and not status.get(
+                "update_in_progress"
+            ):
                 _LOGGER.debug("Triggering firmware update check on the µGateway")
                 await self._api.async_trigger_updates_check()
                 # Pick up the downloaded firmware list soon.
@@ -104,14 +106,15 @@ class WiserFirmwareDeploymentCoordinator(
         return deployment
 
     def _parse(self, status: dict[str, Any]) -> FirmwareDeployment | None:
-        result = status["last_result"]
-        if not status["update_in_progress"] or result is None:
+        result = status.get("last_result")
+        if not status.get("update_in_progress") or not isinstance(result, dict):
             return None
 
         # The IoT Hub writes firmware IDs without the 0x prefix the updater uses.
         firmware = {
             f"0x{fw['fw_id']}": fw["version"]
             for fw in result.get("available_updates") or []
+            if isinstance(fw, dict) and "fw_id" in fw and "version" in fw
         }
         return FirmwareDeployment(
             firmware=firmware,
