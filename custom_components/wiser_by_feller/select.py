@@ -9,7 +9,6 @@ import logging
 from aiohttp import ClientError, ClientResponseError
 from aiowiserbyfeller import HvacGroup, UnsuccessfulRequest
 from homeassistant.components.select import SelectEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -20,7 +19,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
 
 from .const import DOMAIN
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
+from .util import gateway_identifier
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,7 +56,7 @@ OPERATIONS: dict[str, str] = {
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Wiser select entities."""
@@ -109,8 +109,7 @@ def _release_channel_option(target: str | None) -> str | None:
 
 
 def _release_channel_unique_id(coordinator: WiserCoordinator) -> str:
-    assert coordinator.gateway is not None
-    serial = coordinator.gateway.combined_serial_number
+    serial = gateway_identifier(coordinator)
     return f"{slugify(serial, separator='_')}_release_channel"
 
 
@@ -136,10 +135,9 @@ class WiserReleaseChannelEntity(SelectEntity):
 
     def __init__(self, coordinator: WiserCoordinator) -> None:
         """Set up the entity."""
-        assert coordinator.gateway is not None
         self.coordinator = coordinator
         self._unknown_target: str | None = None
-        serial = coordinator.gateway.combined_serial_number
+        serial = gateway_identifier(coordinator)
         self._attr_unique_id = _release_channel_unique_id(coordinator)
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
 
@@ -153,6 +151,8 @@ class WiserReleaseChannelEntity(SelectEntity):
             self._attr_available = False
             return
 
+        if not self._attr_available:
+            _LOGGER.info("Firmware release channel is available again")
         self._attr_available = True
         self._set_target(target)
 

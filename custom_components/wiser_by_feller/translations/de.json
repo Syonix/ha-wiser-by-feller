@@ -93,6 +93,23 @@
     "button": {
       "identify": {
         "name": "Identifizieren"
+      },
+      "trigger_job": {
+        "name": "Job {job_id} auslösen"
+      }
+    },
+    "event": {
+      "button_event": {
+        "name": "Taste {channel}",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "single_press": "Einfachdruck",
+              "long_press_start": "Langer Druck Beginn",
+              "long_press_end": "Langer Druck Ende"
+            }
+          }
+        }
       }
     },
     "sensor": {
@@ -169,6 +186,31 @@
       },
       "sockets": {
         "name": "Sockets"
+      },
+      "valve_opening": {
+        "name": "Ventilöffnung"
+      },
+      "devices_count": {
+        "name": "Geräteanzahl"
+      },
+      "devices_synced": {
+        "name": "Synchronisierte Geräte"
+      },
+      "devices_max_last_seen": {
+        "name": "Maximale Zeit seit letzter Meldung"
+      },
+      "last_seen": {
+        "name": "Zuletzt gesehen"
+      },
+      "clock_drift": {
+        "name": "Uhrzeitabweichung"
+      },
+      "ntp_synced": {
+        "name": "NTP-Synchronisierung",
+        "state": {
+          "synced": "Synchronisiert",
+          "unsynced": "Nicht synchronisiert"
+        }
       }
     },
     "update": {
@@ -179,6 +221,18 @@
     "binary_sensor": {
       "fault": {
         "name": "Störung"
+      },
+      "hvac_window_open": {
+        "name": "Fenster offen"
+      },
+      "hvac_sensor_error": {
+        "name": "Sensorfehler"
+      },
+      "hvac_valve_error": {
+        "name": "Ventilfehler"
+      },
+      "hvac_excluded": {
+        "name": "Heizen/Kühlen gesperrt"
       }
     },
     "select": {
@@ -384,6 +438,15 @@
     },
     "hvac_operation_failed": {
       "message": "Der Heiz-/Kühlbetrieb konnte nicht geändert werden: {error}"
+    },
+    "button_led_failed": {
+      "message": "Tasten-LED-Überschreibung konnte nicht gesteuert werden: {error}"
+    },
+    "find_button_in_progress": {
+      "message": "Der Vorgang \"Taste finden\" läuft bereits."
+    },
+    "find_button_timeout": {
+      "message": "Innerhalb von 2 Minuten wurde keine Taste gedrückt. Der Suchmodus wurde abgebrochen."
     }
   },
   "services": {

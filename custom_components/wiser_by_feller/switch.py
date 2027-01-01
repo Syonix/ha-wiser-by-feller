@@ -5,10 +5,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from aiowiserbyfeller import Device, Load, OnOff, SystemFlag
+from aiowiserbyfeller import Device, OnOff, SystemFlag
 from aiowiserbyfeller.const import KIND_SWITCH
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
@@ -17,8 +16,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity, WiserTouchDisplayEntity
+from .util import gateway_identifier
 
 PARALLEL_UPDATES = 0
 _LOGGER = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ TOUCH_DISPLAY_SWITCHES = ("touch_lock", "co2_wakeup")
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Wiser switch entities."""
@@ -36,16 +36,11 @@ async def async_setup_entry(
     coordinator: WiserCoordinator = entry.runtime_data
 
     assert coordinator.loads is not None
-    assert coordinator.states is not None
+    assert coordinator.load_states is not None
     assert coordinator.devices is not None
     assert coordinator.rooms is not None
 
-    assert coordinator.config_entry is not None
-    gateway = (
-        coordinator.gateway.combined_serial_number
-        if coordinator.gateway is not None
-        else coordinator.config_entry.title
-    )
+    gateway = gateway_identifier(coordinator)
     known_flag_ids: set[int] = set()
 
     @callback
@@ -74,12 +69,23 @@ async def async_setup_entry(
     _sync_system_flag_entities()
     entry.async_on_unload(coordinator.async_add_listener(_sync_system_flag_entities))
 
-    entities: list = []
+    entities: list[SwitchEntity] = []
 
     for load in coordinator.loads.values():
-        load.raw_state = coordinator.states[load.id]
-        device = coordinator.devices[load.device]
-        room = coordinator.rooms[load.room] if load.room is not None else None
+        raw_state = coordinator.load_states.get(load.id)
+        if raw_state is None:
+            _LOGGER.warning(
+                "Skipping switch load %s: missing state in coordinator", load.id
+            )
+            continue
+        device = coordinator.devices.get(load.device)
+        if device is None:
+            _LOGGER.warning(
+                "Skipping switch load %s: missing device %s", load.id, load.device
+            )
+            continue
+        load.raw_state = raw_state
+        room = coordinator.rooms.get(load.room) if load.room is not None else None
 
         if await coordinator.async_is_onoff_impulse_load(load):
             continue  # See button.py
@@ -87,12 +93,11 @@ async def async_setup_entry(
             entities.append(WiserOnOffSwitchEntity(coordinator, load, device, room))
 
     for device_id, config in (coordinator.touch_displays or {}).items():
-        if device_id not in coordinator.devices:
+        device = coordinator.devices.get(device_id)
+        if device is None:
             continue
         entities.extend(
-            WiserTouchDisplaySwitchEntity(
-                coordinator, coordinator.devices[device_id], key
-            )
+            WiserTouchDisplaySwitchEntity(coordinator, device, key)
             for key in TOUCH_DISPLAY_SWITCHES
             if key in config
         )
@@ -107,7 +112,8 @@ class WiserTouchDisplaySwitchEntity(WiserTouchDisplayEntity, SwitchEntity):
     @property
     def is_on(self) -> bool | None:
         """Return true if the setting is enabled."""
-        return self._value
+        val = self._value
+        return bool(val) if val is not None else None
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable the setting."""
@@ -121,14 +127,14 @@ class WiserTouchDisplaySwitchEntity(WiserTouchDisplayEntity, SwitchEntity):
 class WiserOnOffSwitchEntity(WiserEntity, SwitchEntity):
     """Entity class for simple on/off switches configured as such in the Wiser ecosystem (outlets, fans, etc.)."""
 
-    _load: Load
+    _load: OnOff
 
     def __init__(
         self,
         coordinator: WiserCoordinator,
-        load: Load,
+        load: OnOff,
         device: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up Wiser on/off switch entity."""
         super().__init__(coordinator, load, device, room)
@@ -143,14 +149,16 @@ class WiserOnOffSwitchEntity(WiserEntity, SwitchEntity):
         await self._load.async_switch_on()
 
         # Prevent state showing as on - off - on due to slightly delayed websocket update
-        self._load.raw_state["bri"] = 100
+        if self._load.raw_state is not None:
+            self._load.raw_state["bri"] = 10000
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off device load."""
         await self._load.async_switch_off()
 
         # Prevent state showing as off - on - off due to slightly delayed websocket update
-        self._load.raw_state["bri"] = 0
+        if self._load.raw_state is not None:
+            self._load.raw_state["bri"] = 0
 
 
 class WiserSystemFlag(CoordinatorEntity["WiserCoordinator"], SwitchEntity):
@@ -174,12 +182,7 @@ class WiserSystemFlag(CoordinatorEntity["WiserCoordinator"], SwitchEntity):
                 "Please fix the root cause and disable the option."
             )
 
-        assert coordinator.config_entry is not None
-        gateway = (
-            coordinator.gateway.combined_serial_number
-            if coordinator.gateway is not None
-            else coordinator.config_entry.title
-        )
+        gateway = gateway_identifier(coordinator)
 
         self._attr_unique_id = f"{gateway}_flag_{flag.id}"
         # With no gateway name set, _attr_name stays unset and HA falls back to

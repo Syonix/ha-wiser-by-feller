@@ -93,6 +93,23 @@
     "button": {
       "identify": {
         "name": "Identify"
+      },
+      "trigger_job": {
+        "name": "Trigger job {job_id}"
+      }
+    },
+    "event": {
+      "button_event": {
+        "name": "Button {channel}",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "single_press": "Single press",
+              "long_press_start": "Long press start",
+              "long_press_end": "Long press end"
+            }
+          }
+        }
       }
     },
     "sensor": {
@@ -169,6 +186,31 @@
       },
       "sockets": {
         "name": "Sockets"
+      },
+      "valve_opening": {
+        "name": "Valve opening"
+      },
+      "devices_count": {
+        "name": "Devices count"
+      },
+      "devices_synced": {
+        "name": "Devices synced"
+      },
+      "devices_max_last_seen": {
+        "name": "Max device last seen"
+      },
+      "last_seen": {
+        "name": "Last seen"
+      },
+      "clock_drift": {
+        "name": "Clock drift"
+      },
+      "ntp_synced": {
+        "name": "NTP sync",
+        "state": {
+          "synced": "Synced",
+          "unsynced": "Unsynced"
+        }
       }
     },
     "update": {
@@ -210,6 +252,18 @@
     "binary_sensor": {
       "fault": {
         "name": "Fault"
+      },
+      "hvac_window_open": {
+        "name": "Window open"
+      },
+      "hvac_sensor_error": {
+        "name": "Sensor error"
+      },
+      "hvac_valve_error": {
+        "name": "Valve error"
+      },
+      "hvac_excluded": {
+        "name": "Heating/cooling excluded"
       }
     }
   },
@@ -384,6 +438,15 @@
     },
     "hvac_operation_failed": {
       "message": "Unable to change the heating/cooling operation: {error}"
+    },
+    "button_led_failed": {
+      "message": "Failed to control button LED override: {error}"
+    },
+    "find_button_in_progress": {
+      "message": "Find button operation already in progress."
+    },
+    "find_button_timeout": {
+      "message": "No button was pressed within 2 minutes. Find-me mode cancelled."
     }
   },
   "services": {
