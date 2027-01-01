@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiowiserbyfeller import UnsuccessfulRequest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import ConfigEntryNotReady, ServiceValidationError
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -15,6 +15,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.wiser_by_feller import (
     _device_config_entry_ids,
+    async_remove_config_entry_device,
     async_remove_legacy_issues,
     async_remove_stale_devices,
     async_setup_gateway,
@@ -76,6 +77,84 @@ async def test_setup_entry_calls_first_refresh(
 ):
     """async_setup_entry triggers an initial coordinator refresh."""
     mock_coordinator.async_config_entry_first_refresh.assert_called_once()
+
+
+async def test_setup_entry_passes_clientsession_to_coordinator(
+    hass, mock_config_entry, mock_coordinator
+):
+    """async_setup_entry passes HA's shared ClientSession into WiserCoordinator."""
+    mock_session = MagicMock()
+    mock_config_entry.add_to_hass(hass)
+    with (
+        patch(
+            "custom_components.wiser_by_feller.async_get_clientsession",
+            return_value=mock_session,
+        ),
+        patch("custom_components.wiser_by_feller.Auth") as mock_auth_cls,
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ) as mock_coord_cls,
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_auth_cls.call_args.kwargs["max_concurrency"] == 2
+    assert mock_coord_cls.call_args.kwargs["session"] is mock_session
+    assert mock_coord_cls.call_args.kwargs["config_entry"] is mock_config_entry
+
+
+async def test_setup_entry_calls_ws_init_after_first_refresh(
+    hass, mock_config_entry, mock_coordinator
+):
+    """ws_init() must only run after a successful first refresh."""
+    events: list[str] = []
+
+    async def _first_refresh():
+        events.append("first_refresh")
+
+    mock_coordinator.async_config_entry_first_refresh = AsyncMock(
+        side_effect=_first_refresh
+    )
+    mock_coordinator.ws_init = MagicMock(side_effect=lambda: events.append("ws_init"))
+
+    mock_config_entry.add_to_hass(hass)
+    with (
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert events == ["first_refresh", "ws_init"]
+
+
+async def test_setup_entry_does_not_call_ws_init_when_first_refresh_fails(
+    hass, mock_config_entry, mock_coordinator
+):
+    """A failed first refresh must not start the background WebSocket task."""
+    mock_coordinator.async_config_entry_first_refresh = AsyncMock(
+        side_effect=ConfigEntryNotReady("unreachable")
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    with (
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    mock_coordinator.ws_init.assert_not_called()
 
 
 async def test_setup_entry_forwards_all_platforms(
@@ -159,6 +238,86 @@ async def test_status_light_color_off_passes_on_supported_firmware(
     )
 
     mock_coordinator.async_set_status_light.assert_awaited_once()
+
+
+async def test_status_light_schema_rejects_invalid_inputs(
+    hass, setup_integration, mock_coordinator
+):
+    """STATUS_LIGHT_SCHEMA validates channel, color, brightness bounds, and required device."""
+    # Invalid channel
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "status_light",
+            _status_light_data(hass, setup_integration, channel="9"),
+            blocking=True,
+        )
+
+    # Brightness out of range
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "status_light",
+            _status_light_data(hass, setup_integration, brightness_on=101),
+            blocking=True,
+        )
+
+    # Optional brightness_off out of range
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "status_light",
+            _status_light_data(hass, setup_integration, brightness_off=-1),
+            blocking=True,
+        )
+
+    # Invalid RGB color
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "status_light",
+            _status_light_data(hass, setup_integration, color=[256, 0, 0]),
+            blocking=True,
+        )
+
+    # Invalid optional color_off
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "status_light",
+            _status_light_data(hass, setup_integration, color_off=[0, 0]),
+            blocking=True,
+        )
+
+    # Missing required device
+    data = _status_light_data(hass, setup_integration)
+    del data["device"]
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            "status_light",
+            data,
+            blocking=True,
+        )
+
+    mock_coordinator.async_set_status_light.assert_not_awaited()
+
+
+async def test_status_light_schema_coerces_int_channel_and_optional_defaults(
+    hass, setup_integration, mock_coordinator
+):
+    """STATUS_LIGHT_SCHEMA accepts integer channel and applies schema defaults."""
+    data = _status_light_data(hass, setup_integration)
+    data["channel"] = 2
+    del data["color"]
+    del data["brightness_on"]
+
+    await hass.services.async_call(DOMAIN, "status_light", data, blocking=True)
+
+    call = mock_coordinator.async_set_status_light.await_args.args[0]
+    assert call.data["channel"] == "2"
+    assert call.data["color"] == (26, 188, 242)
+    assert call.data["brightness_on"] == 100
 
 
 # ── gateway registration ──────────────────────────────────────────────────────
@@ -270,15 +429,83 @@ async def test_remove_stale_devices_keeps_known_load(
     assert registry.async_get(known.id) is not None
 
 
+async def test_remove_config_entry_device_checks_active_identifiers(
+    hass, mock_config_entry, mock_coordinator
+):
+    """Manual device removal is allowed only for stale devices when data is complete."""
+    mock_config_entry.add_to_hass(hass)
+    mock_config_entry.runtime_data = mock_coordinator
+    registry = dr.async_get(hass)
+
+    load = MagicMock()
+    load.device = "00000679"
+    load.channel = 0
+    mock_coordinator.loads = {1: load}
+    mock_coordinator.devices = {}
+    mock_coordinator.hvac_groups = {}
+
+    active = registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "00000679_0")},
+    )
+    stale = registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "stale_999")},
+    )
+
+    assert (
+        await async_remove_config_entry_device(hass, mock_config_entry, active) is False
+    )
+    assert (
+        await async_remove_config_entry_device(hass, mock_config_entry, stale) is True
+    )
+
+    mock_coordinator.loads = None
+    assert (
+        await async_remove_config_entry_device(hass, mock_config_entry, stale) is False
+    )
+
+
 # ── unload ────────────────────────────────────────────────────────────────────
 
 
 async def test_unload_entry_calls_ws_close(hass, setup_integration, mock_coordinator):
-    """async_unload_entry calls coordinator.ws_close() to shut down WebSocket."""
+    """async_unload_entry unloads platforms before calling coordinator.ws_close()."""
     entry = setup_integration
-    await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
-    mock_coordinator.ws_close.assert_called_once()
+    order: list[str] = []
+    original_unload = hass.config_entries.async_unload_platforms
+
+    async def _tracked_unload(*args, **kwargs):
+        order.append("unload_platforms")
+        return await original_unload(*args, **kwargs)
+
+    async def _tracked_ws_close():
+        order.append("ws_close")
+
+    mock_coordinator.ws_close = AsyncMock(side_effect=_tracked_ws_close)
+    with patch.object(
+        hass.config_entries, "async_unload_platforms", side_effect=_tracked_unload
+    ):
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert order == ["unload_platforms", "ws_close"]
+    mock_coordinator.ws_close.assert_awaited_once()
+
+
+async def test_unload_entry_skips_ws_close_when_platform_unload_fails(
+    hass, setup_integration, mock_coordinator
+):
+    """When platform unloading fails, the WebSocket remains open."""
+    entry = setup_integration
+    with patch.object(
+        hass.config_entries, "async_unload_platforms", AsyncMock(return_value=False)
+    ):
+        result = await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert result is False
+    mock_coordinator.ws_close.assert_not_awaited()
 
 
 async def test_unload_entry_keeps_services(hass, setup_integration):

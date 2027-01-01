@@ -1,4 +1,4 @@
 # Note: This file is only used for GitHub actions or dev environments.
 # Keep in sync with custom_components/wiser_by_feller/manifest.json
-websockets
-aiowiserbyfeller==2.3.1
+# TEMPORARY for CI review until Syonix/aioWiserbyfeller#44, #45, #46 are merged and released:
+aiowiserbyfeller@git+https://github.com/albertomontesg/aioWiserbyfeller.git@ab8d4e546b6bcd8b7a5c9cd7880503062f32fcc5

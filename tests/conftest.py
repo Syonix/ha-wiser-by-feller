@@ -138,6 +138,9 @@ def mock_coordinator(mock_config_entry, mock_gateway):
     # Data stores — start empty; tests populate as needed
     coord.loads = {}
     coord.states = {}
+    coord.load_states = {}
+    coord.sensor_states = {}
+    coord.hvac_states = {}
     coord.devices = {}
     coord.rooms = {}
     coord.scenes = {}
@@ -147,6 +150,7 @@ def mock_coordinator(mock_config_entry, mock_gateway):
     coord.hvac_groups = {}
     coord.system_flags = []
     coord.system_health = MOCK_SYSTEM_HEALTH
+    coord.ws_connected = True
 
     # Gateway
     coord.gateway = mock_gateway

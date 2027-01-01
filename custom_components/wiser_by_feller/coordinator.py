@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+import contextlib
+from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
+import time
 from types import MappingProxyType
 from typing import Any
 
+from aiohttp import ClientError, ClientSession
 from aiowiserbyfeller import (
     AuthorizationFailed,
     Button,
@@ -27,8 +32,9 @@ from aiowiserbyfeller.const import LOAD_SUBTYPE_ONOFF_DTO, LOAD_TYPE_ONOFF
 from aiowiserbyfeller.enum import BlinkPattern
 import aiowiserbyfeller.errors
 from aiowiserbyfeller.util import parse_wiser_device_ref_c
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
-from homeassistant.core import ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -72,12 +78,42 @@ else:
 _SUPPORTS_ISSUE_CONFIG_ENTRY = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 11)
 
 
+TOPOLOGY_REFRESH_DEBOUNCE_SECONDS = 5.0
+DIAGNOSTIC_POLL_INTERVAL = timedelta(minutes=10)
+WS_HEARTBEAT_SECONDS = 60.0
+
+type WiserConfigEntry = ConfigEntry[WiserCoordinator]
+
+
+@dataclass(slots=True)
+class WiserData:
+    """Snapshot of coordinator-managed Wiser data with partitioned state dicts."""
+
+    loads: dict[int, Load] = field(default_factory=dict)
+    load_states: dict[int, dict[str, Any]] = field(default_factory=dict)
+    sensors: dict[int, Sensor] = field(default_factory=dict)
+    sensor_states: dict[int, dict[str, Any]] = field(default_factory=dict)
+    hvac_groups: dict[int, HvacGroup] = field(default_factory=dict)
+    hvac_states: dict[int, dict[str, Any]] = field(default_factory=dict)
+    devices: dict[str, Device] = field(default_factory=dict)
+    rooms: dict[int, dict[str, Any]] = field(default_factory=dict)
+    scenes: dict[int, Scene] = field(default_factory=dict)
+    jobs: dict[int, Job] = field(default_factory=dict)
+    system_flags: list[SystemFlag] = field(default_factory=list)
+    managed_buttons: dict[int, Button] = field(default_factory=dict)
+    system_health: dict[str, Any] = field(default_factory=dict)
+    device_faults: dict[str, dict[tuple[int, str], str]] | None = None
+
+
 def get_unique_id(device: Device, load: Load | None) -> str:
     """Return a unique id for a given device / load combination."""
-    return device.id if load is None else f"{load.device}_{load.channel}"
+    if load is not None:
+        return f"{load.device}_{load.channel}"
+    assert device.id is not None
+    return device.id
 
 
-class WiserCoordinator(DataUpdateCoordinator[None]):
+class WiserCoordinator(DataUpdateCoordinator[WiserData]):
     """Class for coordinating all Wiser devices / entities."""
 
     # Set up after the first refresh if the µGateway reports deployments.
@@ -85,16 +121,19 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
 
     def __init__(
         self,
-        hass: Any,
+        hass: HomeAssistant,
         api: WiserByFellerAPI,
         host: str,
         token: str,
         options: MappingProxyType[str, Any],
+        session: ClientSession | None = None,
+        config_entry: WiserConfigEntry | None = None,
     ) -> None:
         """Initialize global data updater."""
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=config_entry,
             name="WiserCoordinator",
             update_interval=timedelta(seconds=30),
         )
@@ -102,7 +141,9 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         self._api = api
         self._options = options
         self._loads: dict[int, Any] | None = None
-        self._states: dict[int, Any] | None = None
+        self._load_states: dict[int, dict[str, Any]] | None = None
+        self._sensor_states: dict[int, dict[str, Any]] | None = None
+        self._hvac_states: dict[int, dict[str, Any]] | None = None
         self._devices: dict[str, Any] | None = None
         self._device_ids_by_serial: dict[str, str] | None = None
         self._scenes: dict[int, Any] | None = None
@@ -120,9 +161,54 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         self._device_faults: dict[str, dict[tuple[int, str], str]] | None = None
         self._touch_displays: dict[str, dict[str, Any]] | None = None
         self._hvac_group_operations: dict[int, str] | None = None
-        self._findme_button_future: asyncio.Future | None = None
-        self._ws = Websocket(host, token, _LOGGER)
+        self._impulse_loads: dict[int, bool] = {}
+        self._device_config_locks: dict[str, asyncio.Lock] = {}
+        self._hvac_config_locks: dict[int, asyncio.Lock] = {}
+        self._last_diagnostic_poll: float | None = None
+        self._findme_button_future: asyncio.Future[Any] | None = None
+        self._button_event_listeners: dict[
+            int, list[Callable[[str, dict[str, Any]], None]]
+        ] = {}
+        self._database_hash: str | None = None
+        self._last_updater_event: dict[str, Any] | None = None
+        self._topology_refresh_task: asyncio.Task[None] | None = None
+        self._ws = Websocket(
+            host,
+            token,
+            _LOGGER,
+            session=session,
+            heartbeat=WS_HEARTBEAT_SECONDS,
+            max_errors=None,
+        )
+        self._ws_initialized = False
         self._ws_was_idle = False
+
+    def _get_device_config_lock(self, device_id: str) -> asyncio.Lock:
+        """Return the per-device lock serializing config mode transactions."""
+        return self._device_config_locks.setdefault(device_id, asyncio.Lock())
+
+    def _get_hvac_config_lock(self, group_id: int) -> asyncio.Lock:
+        """Return the per-HVAC-group lock serializing config mode transactions."""
+        return self._hvac_config_locks.setdefault(group_id, asyncio.Lock())
+
+    def _build_wiser_data(self) -> WiserData:
+        """Build a typed WiserData snapshot with partitioned state dicts."""
+        return WiserData(
+            loads=dict(self._loads or {}),
+            load_states=dict(self._load_states or {}),
+            sensors=dict(self._sensors or {}),
+            sensor_states=dict(self._sensor_states or {}),
+            hvac_groups=dict(self._hvac_groups or {}),
+            hvac_states=dict(self._hvac_states or {}),
+            devices=dict(self._devices or {}),
+            rooms=dict(self._rooms or {}),
+            scenes=dict(self._scenes or {}),
+            jobs=dict(self._jobs or {}),
+            system_flags=list(self._system_flags or []),
+            managed_buttons=dict(self._managed_buttons or {}),
+            system_health=dict(self._system_health or {}),
+            device_faults=self._device_faults,
+        )
 
     @property
     def loads(self) -> dict[int, Load] | None:
@@ -130,9 +216,47 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         return self._loads
 
     @property
-    def states(self) -> dict[int, dict] | None:
-        """The current load states of the physical devices."""
-        return self._states
+    def load_states(self) -> dict[int, dict[str, Any]] | None:
+        """The current load states partitioned by load id."""
+        return self._load_states
+
+    @property
+    def sensor_states(self) -> dict[int, dict[str, Any]] | None:
+        """The current sensor states partitioned by sensor id."""
+        return self._sensor_states
+
+    @property
+    def hvac_states(self) -> dict[int, dict[str, Any]] | None:
+        """The current HVAC group states partitioned by HVAC group id."""
+        return self._hvac_states
+
+    @property
+    def states(self) -> dict[int, dict[str, Any]] | None:
+        """Combined read-only view of partitioned states for backwards compatibility."""
+        if (
+            self._load_states is None
+            and self._sensor_states is None
+            and self._hvac_states is None
+        ):
+            return None
+        return (
+            (self._load_states or {})
+            | (self._sensor_states or {})
+            | (self._hvac_states or {})
+        )
+
+    @property
+    def ws_connected(self) -> bool | None:
+        """Return True if the WebSocket connection is active, False if idle."""
+        try:
+            return not self._ws.is_idle()
+        except Exception:  # noqa: BLE001
+            return None
+
+    @property
+    def last_updater_event(self) -> dict[str, Any] | None:
+        """Return the last updater event payload received over WebSocket."""
+        return self._last_updater_event
 
     @property
     def devices(self) -> dict[str, Device] | None:
@@ -170,20 +294,21 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
 
         This should be the only device having WLAN functionality within the same K+ network.
         """
-        return self._gateway
+        gw: Device | None = self._gateway
+        return gw
 
     @property
-    def gateway_info(self) -> dict | None:
+    def gateway_info(self) -> dict[str, Any] | None:
         """A dict debug information of the Wiser device that acts as µGateway in the connected network."""
         return self._gateway_info
 
     @property
-    def rooms(self) -> dict[int, dict] | None:
+    def rooms(self) -> dict[int, dict[str, Any]] | None:
         """A list of rooms configured in the Wiser by Feller ecosystem (Wiser eSetup app or Wiser Home app)."""
         return self._rooms
 
     @property
-    def system_health(self) -> dict | None:
+    def system_health(self) -> dict[str, Any] | None:
         """A dict containing system health information of the connected µGateway."""
         return self._system_health
 
@@ -334,9 +459,16 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
             data["color"] = rgb_tuple_to_hex(tuple(call.data["color"]))
 
         try:
-            config = await self._api.async_get_device_config(wdevice)
-            await self._api.async_set_device_input_config(config["id"], channel, data)
-            await self._api.async_apply_device_config(config["id"])
+            async with self._get_device_config_lock(wdevice):
+                config = await self._api.async_get_device_config(wdevice)
+                try:
+                    await self._api.async_set_device_input_config(
+                        config["id"], channel, data
+                    )
+                    await self._api.async_apply_device_config(config["id"])
+                except Exception:
+                    await self._api.async_discard_device_config(config["id"])
+                    raise
         except UnsuccessfulRequest as err:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -354,13 +486,16 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         buttons = await self._api.async_get_managed_buttons()
         self._managed_buttons = {btn.id: btn for btn in buttons if btn.id is not None}
 
-    async def async_find_button(self) -> dict:
+    async def async_find_button(self) -> dict[str, Any]:
         """Activate find-me mode and wait for a physical button press."""
         if (
             self._findme_button_future is not None
             and not self._findme_button_future.done()
         ):
-            raise ServiceValidationError("Find button operation already in progress")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="find_button_in_progress",
+            )
 
         loop = asyncio.get_running_loop()
         future = loop.create_future()
@@ -376,13 +511,20 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
             result = await asyncio.wait_for(future, timeout=120)
         except asyncio.TimeoutError as err:
             raise ServiceValidationError(
-                "No button was pressed within 2 minutes. Find-me mode cancelled."
+                translation_domain=DOMAIN,
+                translation_key="find_button_timeout",
             ) from err
         finally:
             self._findme_button_future = None
-            await self._api.async_find_buttons(
-                on=False, time=0, blink_pattern=BlinkPattern.RAMP, color=LED_OFF_COLOR
-            )
+            try:
+                await self._api.async_find_buttons(
+                    on=False,
+                    time=0,
+                    blink_pattern=BlinkPattern.RAMP,
+                    color=LED_OFF_COLOR,
+                )
+            except (ClientError, TimeoutError, UnsuccessfulRequest) as err:
+                _LOGGER.warning("Failed to stop find-me mode on µGateway: %s", err)
 
         if isinstance(result, int):
             button = (
@@ -415,6 +557,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
             ) from err
 
         await self.async_update_managed_buttons()
+        self.async_set_updated_data(self._build_wiser_data())
 
         # The µGateway has been observed returning the created button as a
         # single object although the API spec declares a list (reported
@@ -465,6 +608,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                 translation_placeholders={"error": str(err)},
             ) from err
         await self.async_update_managed_buttons()
+        self.async_set_updated_data(self._build_wiser_data())
         return button
 
     async def async_create_system_flag(
@@ -487,7 +631,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
             ) from err
 
         await self.async_update_system_flags()
-        self.async_set_updated_data(None)
+        self.async_set_updated_data(self._build_wiser_data())
         return created
 
     async def async_update_system_flag(
@@ -514,12 +658,12 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
             ) from err
 
         await self.async_update_system_flags()
-        self.async_set_updated_data(None)
+        self.async_set_updated_data(self._build_wiser_data())
         return SystemFlag(returned, self._api.auth)
 
     async def async_assign_scene_flag(
         self, job_id: int, flag_id: int, value: bool
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         """Assign a system flag value to a scene job on the µGateway.
 
         Smart buttons triggering the job light their frontset LED with the
@@ -543,7 +687,9 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         await self.async_update_jobs()
         return updated.flag_values
 
-    async def async_unassign_scene_flag(self, job_id: int, flag_id: int) -> list[dict]:
+    async def async_unassign_scene_flag(
+        self, job_id: int, flag_id: int
+    ) -> list[dict[str, Any]]:
         """Remove a system flag assignment from a scene job on the µGateway."""
         try:
             job = await self._api.async_get_job(job_id)
@@ -578,12 +724,12 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
             ) from err
 
         await self.async_update_system_flags()
-        self.async_set_updated_data(None)
+        self.async_set_updated_data(self._build_wiser_data())
         return deleted
 
-    def resolve_managed_button_fields(self, button_id: int) -> dict:
+    def resolve_managed_button_fields(self, button_id: int) -> dict[str, Any]:
         """Return structured display fields for a managed button."""
-        empty: dict = {
+        empty: dict[str, Any] = {
             "room_name": None,
             "device_name": None,
             "scene_name": None,
@@ -640,7 +786,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
             "channel_position": channel_info.get("position"),
         }
 
-    async def _async_update_data(self) -> None:
+    async def _async_update_data(self) -> WiserData:
         """Fetch data from API endpoint.
 
         This is the place to pre-process the data to lookup tables
@@ -668,6 +814,9 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                 async with asyncio.timeout(75):
                     await self.async_update_devices()
 
+            if self._loads is not None:
+                await self._async_cache_impulse_loads()
+
             if self._touch_displays is None:
                 async with asyncio.timeout(30):
                     await self.async_update_touch_displays()
@@ -684,9 +833,10 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                 async with asyncio.timeout(10):
                     await self.async_update_system_flags()
 
+            fetched_sensors: list[Sensor] | None = None
             if self._sensors is None and self.gateway_supports_sensors:
                 async with asyncio.timeout(10):
-                    await self.async_update_sensors()
+                    fetched_sensors = await self.async_update_sensors()
 
             if self._hvac_groups is None and self.gateway_supports_hvac_groups:
                 async with asyncio.timeout(10):
@@ -706,30 +856,36 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                         _LOGGER.warning("Failed to load managed buttons: %s", err)
 
             async with asyncio.timeout(10):
-                await self.async_update_states()
+                await self.async_update_states(prefetched_sensors=fetched_sensors)
 
-            async with asyncio.timeout(10):
-                await self.async_update_system_health()
-
-            if self.supports_feature(MIN_FIRMWARE_DEVICE_FAULTS):
+            now = time.monotonic()
+            if (
+                self._last_diagnostic_poll is None
+                or (now - self._last_diagnostic_poll)
+                >= DIAGNOSTIC_POLL_INTERVAL.total_seconds()
+            ):
                 async with asyncio.timeout(10):
-                    await self.async_update_device_faults()
+                    await self.async_update_system_health()
+
+                if self.supports_feature(MIN_FIRMWARE_DEVICE_FAULTS):
+                    async with asyncio.timeout(10):
+                        await self.async_update_device_faults()
+                self._last_diagnostic_poll = now
 
             _LOGGER.debug("Successfully updated data from µGateway.")
 
-            # Reconnect WebSocket if it has died
-            if self._ws.is_idle():
-                if not self._ws_was_idle:
-                    _LOGGER.warning(
-                        "WebSocket connection to µGateway is idle/disconnected. Reconnecting..."
-                    )
-                    self._ws_was_idle = True
-                await self.ws_close()
-                self._ws.reset_error_count()
-                self._ws.init()
-            elif self._ws_was_idle:
-                _LOGGER.info("WebSocket connection to µGateway re-established.")
-                self._ws_was_idle = False
+            # Reconnect WebSocket if it has died (only after ws_init() ran)
+            if self._ws_initialized:
+                if self._ws.is_idle():
+                    if not self._ws_was_idle:
+                        _LOGGER.warning(
+                            "WebSocket connection to µGateway is idle/disconnected. Reconnecting..."
+                        )
+                        self._ws_was_idle = True
+                    await self.ws_reconnect()
+                elif self._ws_was_idle:
+                    _LOGGER.info("WebSocket connection to µGateway re-established.")
+                    self._ws_was_idle = False
 
         except asyncio.TimeoutError as err:
             raise UpdateFailedUnreachable(
@@ -744,6 +900,8 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         except UnexpectedGatewayResult as err:
             raise ConfigEntryError from err
 
+        return self._build_wiser_data()
+
     def _issue_id(self, name: str) -> str:
         """Return the repair issue id of this µGateway for the given name."""
         return entry_issue_id(
@@ -756,105 +914,410 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
             return {}
         return {"config_entry_id": self.config_entry.entry_id}
 
+    async def ws_reconnect(self) -> None:
+        """Reconnect the WebSocket without cancelling a pending topology refresh."""
+        await self._ws.async_close()
+        self._ws.reset_error_count()
+        self._ws.init()
+
     async def ws_close(self) -> None:
-        """Close the WebSocket connection if it exists."""
+        """Close the WebSocket connection and cancel pending topology refresh."""
+        if (
+            self._topology_refresh_task is not None
+            and not self._topology_refresh_task.done()
+        ):
+            self._topology_refresh_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._topology_refresh_task
+            self._topology_refresh_task = None
         await self._ws.async_close()
 
     def ws_init(self) -> None:
         """Set up websocket with µGateway to receive load updates."""
+        self._ws_initialized = True
         self._ws.subscribe(self.ws_update_data)
         self._ws.init()
         # WebSocket reconnection is handled in _async_update_data()
 
-    def ws_update_data(self, data: dict) -> None:
+    async def _async_cache_impulse_loads(self) -> None:
+        """Pre-cache impulse subtype for any uncached on/off DTO loads."""
+        for load in (self._loads or {}).values():
+            if (
+                load.id not in self._impulse_loads
+                and load.type == LOAD_TYPE_ONOFF
+                and load.sub_type == LOAD_SUBTYPE_ONOFF_DTO
+            ):
+                try:
+                    async with asyncio.timeout(10):
+                        await self.async_is_onoff_impulse_load(load)
+                except UnsuccessfulRequest as err:
+                    _LOGGER.warning(
+                        "Unable to check impulse subtype of load %s: %s",
+                        load.id,
+                        err,
+                    )
+
+    def _handle_ws_system_event(self, data: dict[str, Any]) -> bool:
+        """Handle database_hash and updater WS events. Return True if handled."""
+        if "database_hash" in data:
+            new_hash = data["database_hash"]
+            _LOGGER.debug("Websocket database_hash event received: %s", new_hash)
+            if new_hash != self._database_hash:
+                self._database_hash = new_hash
+                self._schedule_topology_refresh()
+            return True
+
+        if "updater" in data:
+            updater = data["updater"]
+            _LOGGER.debug("Websocket updater event received: %s", updater)
+            if isinstance(updater, dict):
+                self._last_updater_event = dict(updater)
+            if self.firmware_deployment is not None:
+                self.hass.async_create_task(
+                    self.firmware_deployment.async_request_refresh(),
+                    name="wiser_by_feller_updater_refresh",
+                )
+            return True
+
+        return False
+
+    def _schedule_topology_refresh(self) -> None:
+        """Schedule a debounced topology refresh without blocking the WS callback."""
+        if (
+            self._topology_refresh_task is not None
+            and not self._topology_refresh_task.done()
+        ):
+            self._topology_refresh_task.cancel()
+        self._topology_refresh_task = self.hass.async_create_task(
+            self._async_debounced_topology_refresh(),
+            name="wiser_by_feller_topology_refresh",
+        )
+
+    async def _async_debounced_topology_refresh(self) -> None:
+        """Wait for rapid topology changes to settle, then atomically refresh caches."""
+        try:
+            await asyncio.sleep(TOPOLOGY_REFRESH_DEBOUNCE_SECONDS)
+            _LOGGER.debug("Topology changed (database_hash), refreshing coordinator")
+
+            async with asyncio.timeout(10):
+                raw_loads = await self._api.async_get_used_loads()
+            new_loads = {load.id: load for load in raw_loads}
+
+            async with asyncio.timeout(10):
+                raw_rooms = await self._api.async_get_rooms()
+            new_rooms = {room.get("id"): room for room in raw_rooms}
+
+            async with asyncio.timeout(75):
+                (
+                    new_devices,
+                    new_device_ids_by_serial,
+                    new_gateway,
+                ) = await self._fetch_validated_devices()
+
+            new_impulse_loads = await self._fetch_impulse_loads(new_loads)
+
+            async with asyncio.timeout(30):
+                new_touch_displays = await self._fetch_touch_displays(new_devices)
+
+            async with asyncio.timeout(10):
+                new_jobs = {
+                    job.id: job
+                    for job in await self._api.async_get_jobs()
+                    if job.id is not None
+                }
+
+            async with asyncio.timeout(10):
+                new_scenes = {
+                    scene.id: scene
+                    for scene in await self._api.async_get_scenes()
+                    if scene.id is not None
+                }
+
+            async with asyncio.timeout(10):
+                new_system_flags = await self._api.async_get_system_flags()
+
+            raw_sensors: list[Sensor] | None = None
+            new_sensors: dict[int, Sensor] | None = None
+            if self.gateway_supports_sensors:
+                async with asyncio.timeout(10):
+                    raw_sensors = await self._api.async_get_sensors()
+                new_sensors = {
+                    sensor.id: sensor for sensor in raw_sensors if sensor.id is not None
+                }
+
+            new_hvac_groups: dict[int, HvacGroup] | None = None
+            new_assigned_thermostats: dict[str, int] = {}
+            new_hvac_group_operations: dict[int, str] | None = None
+            if self.gateway_supports_hvac_groups:
+                async with asyncio.timeout(10):
+                    groups = await self._api.async_get_hvac_groups()
+                new_hvac_groups = {group.id: group for group in groups}
+                for group in new_hvac_groups.values():
+                    if group.thermostat_ref is not None:
+                        new_assigned_thermostats[
+                            group.thermostat_ref.unprefixed_address
+                        ] = group.id
+                async with asyncio.timeout(30):
+                    new_hvac_group_operations = await self._fetch_hvac_group_operations(
+                        new_hvac_groups
+                    )
+
+            new_managed_buttons: dict[int, Button] = {}
+            if self.supports_feature(MIN_FIRMWARE_MANAGED_BUTTONS):
+                try:
+                    async with asyncio.timeout(10):
+                        buttons = await self._api.async_get_managed_buttons()
+                    new_managed_buttons = {
+                        btn.id: btn for btn in buttons if btn.id is not None
+                    }
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("Failed to load managed buttons: %s", err)
+                    new_managed_buttons = dict(self._managed_buttons or {})
+
+            async with asyncio.timeout(10):
+                (
+                    new_load_states,
+                    new_sensor_states,
+                    new_hvac_states,
+                ) = await self._fetch_states(prefetched_sensors=raw_sensors)
+
+            # Atomically swap all caches only after every fetch succeeded.
+            self._loads = new_loads
+            self._rooms = new_rooms
+            self._devices = new_devices
+            self._device_ids_by_serial = new_device_ids_by_serial
+            self._gateway = new_gateway
+            self._impulse_loads = new_impulse_loads
+            self._touch_displays = new_touch_displays
+            self._jobs = new_jobs
+            self._scenes = new_scenes
+            self._system_flags = new_system_flags
+            self._sensors = new_sensors
+            self._hvac_groups = new_hvac_groups
+            self._assigned_thermostats = new_assigned_thermostats
+            self._hvac_group_operations = new_hvac_group_operations
+            self._managed_buttons = new_managed_buttons
+            self._load_states = new_load_states
+            self._sensor_states = new_sensor_states
+            self._hvac_states = new_hvac_states
+
+            self._sync_unknown_type_issues(
+                raw_loads, "load", extra_log_attrs=["sub_type"]
+            )
+            if raw_sensors is not None:
+                self._sync_unknown_type_issues(raw_sensors, "sensor")
+
+            self.async_set_updated_data(self._build_wiser_data())
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "Failed to refresh topology after database_hash event: %s", err
+            )
+        finally:
+            if self._topology_refresh_task is asyncio.current_task():
+                self._topology_refresh_task = None
+
+    def _ws_handle_load(self, load_data: Any) -> bool:
+        """Apply a load WebSocket event. Return True if state changed."""
+        if not isinstance(load_data, dict):
+            _LOGGER.debug("Ignoring malformed load websocket event: %s", load_data)
+            return False
+        load_id = load_data.get("id")
+        if load_id is None or "state" not in load_data:
+            _LOGGER.debug("Ignoring incomplete load websocket event: %s", load_data)
+            return False
+        _LOGGER.debug("Websocket load data update received: %s", load_data)
+        if self._load_states is None:
+            self._load_states = {}
+        self._load_states[load_id] = load_data["state"]
+        return True
+
+    def _ws_handle_sensor(self, sensor_data: Any) -> bool:
+        """Apply a sensor WebSocket event. Return True if state changed."""
+        if not isinstance(sensor_data, dict):
+            _LOGGER.debug("Ignoring malformed sensor websocket event: %s", sensor_data)
+            return False
+        sid = sensor_data.get("id")
+        if sid is None:
+            _LOGGER.debug("Ignoring incomplete sensor websocket event: %s", sensor_data)
+            return False
+        _LOGGER.debug("Websocket sensor data update received: %s", sensor_data)
+        if self._sensor_states is None:
+            self._sensor_states = {}
+        # The WebSocket payload is partial (only id + value). Merge into the
+        # existing full raw_data so type/device/unit fields are preserved.
+        existing = self._sensor_states.get(sid)
+        if isinstance(existing, dict):
+            self._sensor_states[sid] = {**existing, **sensor_data}
+        else:
+            self._sensor_states[sid] = sensor_data
+        return True
+
+    def _ws_handle_hvacgroup(self, hvac_data: Any) -> bool:
+        """Apply an HVAC group WebSocket event. Return True if state changed."""
+        if not isinstance(hvac_data, dict):
+            _LOGGER.debug("Ignoring malformed hvacgroup websocket event: %s", hvac_data)
+            return False
+        hvac_id = hvac_data.get("id")
+        if hvac_id is None or "state" not in hvac_data:
+            _LOGGER.debug(
+                "Ignoring incomplete hvacgroup websocket event: %s", hvac_data
+            )
+            return False
+        _LOGGER.debug("Websocket hvacgroup data update received: %s", hvac_data)
+        if self._hvac_states is None:
+            self._hvac_states = {}
+        self._hvac_states[hvac_id] = hvac_data["state"]
+        return True
+
+    def _ws_handle_flag(self, flag_data: Any) -> bool:
+        """Apply a system flag WebSocket event. Return True if state changed."""
+        if not isinstance(flag_data, dict) or flag_data.get("id") is None:
+            _LOGGER.debug("Ignoring malformed flag websocket event: %s", flag_data)
+            return False
+        _LOGGER.debug("Websocket flag data update received: %s", flag_data)
+        flag = next(
+            (f for f in self._system_flags or [] if f.id == flag_data.get("id")),
+            None,
+        )
+        if flag is not None:
+            flag.raw_data = flag_data
+        elif self._system_flags is not None:
+            # A flag created outside Home Assistant — add it so its entity
+            # appears without waiting for the next poll.
+            self._system_flags.append(SystemFlag(flag_data, self._api.auth))
+        return True
+
+    def _ws_handle_device_fault(self, dev_data: Any) -> bool:
+        """Apply a device fault WebSocket event. Return True if state changed."""
+        _LOGGER.debug("Websocket device fault received: %s", dev_data)
+        if self._device_faults is None or not isinstance(dev_data, dict):
+            return False  # Fault memory is not supported or not loaded yet.
+        device_id = dev_data.get("id")
+        fault = dev_data.get("fault")
+        if (
+            device_id is None
+            or not isinstance(fault, dict)
+            or fault.get("output") is None
+            or fault.get("code") is None
+            or "active" not in fault
+        ):
+            _LOGGER.debug("Ignoring incomplete device fault event: %s", dev_data)
+            return False
+        faults = self._device_faults.setdefault(device_id, {})
+        key = (fault["output"], fault["code"])
+        if fault["active"]:
+            faults[key] = fault.get("time", "")
+        else:
+            faults.pop(key, None)
+        self._sync_device_fault_issues()
+        return True
+
+    def register_button_event_listener(
+        self,
+        button_id: int,
+        callback_fn: Callable[[str, dict[str, Any]], None],
+    ) -> Callable[[], None]:
+        """Register a listener for WS button events and return an unsubscribe callback."""
+        listeners = self._button_event_listeners.setdefault(button_id, [])
+        listeners.append(callback_fn)
+
+        def _unsubscribe() -> None:
+            current = self._button_event_listeners.get(button_id)
+            if current is None:
+                return
+            if callback_fn in current:
+                current.remove(callback_fn)
+            if not current:
+                self._button_event_listeners.pop(button_id, None)
+
+        return _unsubscribe
+
+    def _ws_handle_button(self, btn: Any) -> None:
+        """Fire HA event entity listeners and legacy bus event for a button press."""
+        if not isinstance(btn, dict):
+            _LOGGER.debug("Ignoring malformed button websocket event: %s", btn)
+            return
+        _LOGGER.debug("Websocket button event received: %s", btn)
+        cmd = btn.get("cmd")
+        if not isinstance(cmd, dict):
+            cmd = {}
+        button_id = btn.get("id")
+        event = cmd.get("event")
+        if button_id is None or event is None:
+            _LOGGER.debug("Ignoring incomplete button event: %s", btn)
+            return
+        event_attrs: dict[str, Any] = {
+            "button_id": button_id,
+            "type": cmd.get("type"),
+        }
+        for listener in list(self._button_event_listeners.get(button_id, ())):
+            listener(event, event_attrs)
+        if self.config_entry is not None:
+            self.hass.bus.async_fire(
+                EVENT_BUTTON,
+                {
+                    "config_entry_id": self.config_entry.entry_id,
+                    "button_id": button_id,
+                    "event": event,
+                    "type": cmd.get("type"),
+                },
+            )
+
+    def ws_update_data(self, data: dict[str, Any]) -> None:
         """Process websocket data update."""
-        if self._states is None:
+        if not isinstance(data, dict):
+            _LOGGER.debug("Ignoring non-dict websocket payload: %s", data)
+            return
+
+        if self._handle_ws_system_event(data):
+            return
+
+        if (
+            self._load_states is None
+            and self._sensor_states is None
+            and self._hvac_states is None
+        ):
             return  # State is not ready yet.
 
         if "findme" in data:
-            if "button" in data["findme"]:
-                _LOGGER.debug(
-                    "Websocket findme button event received: %s", data["findme"]
-                )
+            findme = data.get("findme")
+            if isinstance(findme, dict) and "button" in findme:
+                _LOGGER.debug("Websocket findme button event received: %s", findme)
                 if self._findme_button_future and not self._findme_button_future.done():
-                    self._findme_button_future.set_result(data["findme"]["button"])
+                    self._findme_button_future.set_result(findme["button"])
             return  # findme events don't update entity state
 
         if "load" in data:
-            _LOGGER.debug("Websocket load data update received: %s", data["load"])
-            self._states[data["load"]["id"]] = data["load"]["state"]
+            changed = self._ws_handle_load(data.get("load"))
         elif "sensor" in data:
-            _LOGGER.debug("Websocket sensor data update received: %s", data["sensor"])
-            sid = data["sensor"]["id"]
-            # The WebSocket payload is partial (only id + value). Merge into the
-            # existing full raw_data so type/device/unit fields are preserved.
-            if sid in self._states and isinstance(self._states[sid], dict):
-                self._states[sid] = {**self._states[sid], **data["sensor"]}
-            else:
-                self._states[sid] = data["sensor"]
+            changed = self._ws_handle_sensor(data.get("sensor"))
         elif "hvacgroup" in data:
-            _LOGGER.debug(
-                "Websocket hvacgroup data update received: %s", data["hvacgroup"]
-            )
-            self._states[data["hvacgroup"]["id"]] = data["hvacgroup"]["state"]
+            changed = self._ws_handle_hvacgroup(data.get("hvacgroup"))
         elif "flag" in data:
-            _LOGGER.debug("Websocket flag data update received: %s", data["flag"])
-            flag_data = data["flag"]
-            flag = next(
-                (f for f in self._system_flags or [] if f.id == flag_data.get("id")),
-                None,
-            )
-            if flag is not None:
-                flag.raw_data = flag_data
-            elif self._system_flags is not None:
-                # A flag created outside Home Assistant — add it so its entity
-                # appears without waiting for the next poll.
-                self._system_flags.append(SystemFlag(flag_data, self._api.auth))
-        elif "device" in data and "fault" in data["device"]:
-            _LOGGER.debug("Websocket device fault received: %s", data["device"])
-            if self._device_faults is None:
-                return  # Fault memory is not supported or not loaded yet.
-            device_id = data["device"]["id"]
-            fault = data["device"]["fault"]
-            faults = self._device_faults.setdefault(device_id, {})
-            key = (fault["output"], fault["code"])
-            if fault["active"]:
-                faults[key] = fault["time"]
-            else:
-                faults.pop(key, None)
-            self._sync_device_fault_issues()
+            changed = self._ws_handle_flag(data.get("flag"))
+        elif (
+            "device" in data
+            and isinstance(data.get("device"), dict)
+            and "fault" in data["device"]
+        ):
+            changed = self._ws_handle_device_fault(data["device"])
         elif "westgroup" in data:
-            # This would probably send updates when Wiser WEST group events happen, e.g. when a cover
-            # is retracted due to a wind or rain event. Data updates are handled in the sensor domain
+            # Data updates are handled in the sensor domain.
             _LOGGER.debug(
-                "Websocket westgroup data update received: %s", data["westgroup"]
+                "Websocket westgroup data update received: %s", data.get("westgroup")
             )
+            return
         elif "button" in data:
-            # Physical button presses. These don't mutate load state, they're fired on the HA bus for
-            # device triggers and raw event automations to consume.
-            btn = data["button"]
-            _LOGGER.debug("Websocket button event received: %s", btn)
-            cmd = btn.get("cmd") or {}
-            button_id = btn.get("id")
-            event = cmd.get("event")
-            if button_id is None or event is None:
-                _LOGGER.debug("Ignoring incomplete button event: %s", btn)
-                return
-            if self.config_entry is not None:
-                self.hass.bus.async_fire(
-                    EVENT_BUTTON,
-                    {
-                        "config_entry_id": self.config_entry.entry_id,
-                        "button_id": button_id,
-                        "event": event,
-                        "type": cmd.get("type"),
-                    },
-                )
+            self._ws_handle_button(data.get("button"))
             return  # button events don't update entity state
         else:
             _LOGGER.debug("Unsupported websocket data update received: %s", data)
+            return
 
-        self.async_set_updated_data(None)
+        if changed:
+            self.async_set_updated_data(self._build_wiser_data())
 
     async def async_update_loads(self) -> None:
         """Update Wiser device loads from µGateway."""
@@ -863,11 +1326,13 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         self._loads = {load.id: load for load in loads}
         self._sync_unknown_type_issues(loads, "load", extra_log_attrs=["sub_type"])
 
-    async def async_update_devices(self) -> None:
-        """Update Wiser devices from µGateway."""
-        result = {}
-        serials = {}
-        gateway = self._gateway
+    async def _fetch_validated_devices(
+        self,
+    ) -> tuple[dict[str, Device], dict[str, str], Device | None]:
+        """Fetch and validate detailed device information without mutating caches."""
+        result: dict[str, Device] = {}
+        serials: dict[str, str] = {}
+        gateway: Device | None = self._gateway
         validation_failed = False
 
         _LOGGER.debug(
@@ -886,13 +1351,16 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                 self._issue_id(f"missing_device_data_{device.id or 'unknown'}"),
             )
 
-            result[device.id] = device
-            serials[device.combined_serial_number] = device.id
+            if device.id is not None:
+                result[device.id] = device
+                if device.combined_serial_number is not None:
+                    serials[device.combined_serial_number] = device.id
 
-            info = parse_wiser_device_ref_c(device.c["comm_ref"])
+            comm_ref = device.c.get("comm_ref") if isinstance(device.c, dict) else None
+            info = parse_wiser_device_ref_c(comm_ref) if comm_ref else {}
 
             if (
-                info["wlan"]
+                info.get("wlan")
                 and gateway is not None
                 and gateway.combined_serial_number != device.combined_serial_number
             ):
@@ -900,12 +1368,12 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                     translation_domain=DOMAIN,
                     translation_key="multiple_wlan_devices",
                     translation_placeholders={
-                        "first": gateway.combined_serial_number,
-                        "second": device.combined_serial_number,
+                        "first": str(gateway.combined_serial_number),
+                        "second": str(device.combined_serial_number),
                     },
                 )
 
-            if info["wlan"]:
+            if info.get("wlan"):
                 gateway = device
 
         if validation_failed:
@@ -917,11 +1385,16 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                 },
             )
 
+        return result, serials, gateway
+
+    async def async_update_devices(self) -> None:
+        """Update Wiser devices from µGateway."""
+        result, serials, gateway = await self._fetch_validated_devices()
         self._devices = result
         self._device_ids_by_serial = serials
         self._gateway = gateway
 
-    def validate_device_data(self, device: Device):
+    def validate_device_data(self, device: Device) -> None:
         """Validate API response for critical object keys."""
         if self._options.get(OPTIONS_ALLOW_MISSING_GATEWAY_DATA, False) is True:
             return
@@ -960,48 +1433,83 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
             room.get("id"): room for room in await self._api.async_get_rooms()
         }
 
-    async def async_update_states(self) -> None:
-        """Update Wiser device states from µGateway."""
-        loads = {
-            load.get("id"): load.get("state")
+    async def _fetch_states(
+        self, prefetched_sensors: list[Sensor] | None = None
+    ) -> tuple[
+        dict[int, dict[str, Any]],
+        dict[int, dict[str, Any]],
+        dict[int, dict[str, Any]],
+    ]:
+        """Fetch partitioned load, sensor, and HVAC group states."""
+        loads: dict[int, dict[str, Any]] = {
+            int(load["id"]): load.get("state") or {}
             for load in await self._api.async_get_loads_state()
+            if load.get("id") is not None
         }
-        sensors = (
-            {
+        if self.gateway_supports_sensors:
+            sensor_list = (
+                prefetched_sensors
+                if prefetched_sensors is not None
+                else await self._api.async_get_sensors()
+            )
+            sensors: dict[int, dict[str, Any]] = {
                 sensor.id: sensor.raw_data
-                for sensor in await self._api.async_get_sensors()
+                for sensor in sensor_list
+                if sensor.id is not None
             }
-            if self.gateway_supports_sensors
-            else {}
-        )
+        else:
+            sensors = {}
 
-        hvac_groups = (
+        hvac_groups: dict[int, dict[str, Any]] = (
             {
-                group["id"]: group["state"]
+                int(group["id"]): group["state"]
                 for group in await self._api.async_get_hvac_group_states()
+                if group.get("id") is not None and "state" in group
             }
             if self.gateway_supports_hvac_groups
             else {}
         )
 
-        self._states = loads | sensors | hvac_groups
+        return loads, sensors, hvac_groups
+
+    async def async_update_states(
+        self, prefetched_sensors: list[Sensor] | None = None
+    ) -> None:
+        """Update Wiser device states from µGateway."""
+        loads, sensors, hvac_groups = await self._fetch_states(
+            prefetched_sensors=prefetched_sensors
+        )
+        self._load_states = loads
+        self._sensor_states = sensors
+        self._hvac_states = hvac_groups
 
     async def async_update_jobs(self) -> None:
         """Update Wiser jobs from µGateway."""
         _LOGGER.debug("Attempting to update jobs from µGateway...")
-        self._jobs = {job.id: job for job in await self._api.async_get_jobs()}
+        self._jobs = {
+            job.id: job
+            for job in await self._api.async_get_jobs()
+            if job.id is not None
+        }
 
     async def async_update_scenes(self) -> None:
         """Update Wiser scenes from µGateway."""
         _LOGGER.debug("Attempting to update scenes from µGateway...")
-        self._scenes = {scene.id: scene for scene in await self._api.async_get_scenes()}
+        self._scenes = {
+            scene.id: scene
+            for scene in await self._api.async_get_scenes()
+            if scene.id is not None
+        }
 
-    async def async_update_sensors(self) -> None:
-        """Update Wiser sensors from µGateway."""
+    async def async_update_sensors(self) -> list[Sensor]:
+        """Update Wiser sensors from µGateway and return the fetched list."""
         _LOGGER.debug("Attempting to update sensors from µGateway...")
         sensors = await self._api.async_get_sensors()
-        self._sensors = {sensor.id: sensor for sensor in sensors}
+        self._sensors = {
+            sensor.id: sensor for sensor in sensors if sensor.id is not None
+        }
         self._sync_unknown_type_issues(sensors, "sensor")
+        return sensors
 
     async def async_update_hvac_groups(self) -> None:
         """Update Wiser HVAC groups from µGateway."""
@@ -1019,6 +1527,29 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
                 group.id
             )
 
+    async def _fetch_hvac_group_operations(
+        self, hvac_groups: dict[int, HvacGroup]
+    ) -> dict[int, str]:
+        """Read excluded operations of HVAC groups with a thermostat."""
+        _LOGGER.debug("Attempting to update HVAC group operations...")
+        result: dict[int, str] = {}
+        for group in hvac_groups.values():
+            if group.thermostat_ref is None:
+                continue
+            try:
+                async with self._get_hvac_config_lock(group.id):
+                    config = await self._api.async_create_hvac_group_config(group.id)
+                    try:
+                        if "exclude" in config:
+                            result[group.id] = config["exclude"]
+                    finally:
+                        await self._api.async_discard_hvac_group_config(config["id"])
+            except UnsuccessfulRequest as err:
+                _LOGGER.warning(
+                    "Unable to read configuration of HVAC group %s: %s", group.id, err
+                )
+        return result
+
     async def async_update_hvac_group_operations(self) -> None:
         """Read the excluded operation of all HVAC groups with a thermostat.
 
@@ -1026,36 +1557,23 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         mode, so it is discarded right after reading. This is only done once,
         as changes are cached when made through Home Assistant.
         """
-        _LOGGER.debug("Attempting to update HVAC group operations...")
-        result: dict[int, str] = {}
-        for group in (self._hvac_groups or {}).values():
-            if group.thermostat_ref is None:
-                continue
-            try:
-                config = await self._api.async_create_hvac_group_config(group.id)
-                try:
-                    if "exclude" in config:
-                        result[group.id] = config["exclude"]
-                finally:
-                    await self._api.async_discard_hvac_group_config(config["id"])
-            except UnsuccessfulRequest as err:
-                _LOGGER.warning(
-                    "Unable to read configuration of HVAC group %s: %s", group.id, err
-                )
-        self._hvac_group_operations = result
+        self._hvac_group_operations = await self._fetch_hvac_group_operations(
+            self._hvac_groups or {}
+        )
 
     async def async_set_hvac_group_operation(self, group_id: int, exclude: str) -> None:
         """Change the excluded operation of a HVAC group and apply it."""
         try:
-            config = await self._api.async_create_hvac_group_config(group_id)
-            try:
-                await self._api.async_update_hvac_group_config(
-                    config["id"], {"exclude": exclude}
-                )
-                await self._api.async_apply_hvac_group_config(config["id"])
-            except Exception:
-                await self._api.async_discard_hvac_group_config(config["id"])
-                raise
+            async with self._get_hvac_config_lock(group_id):
+                config = await self._api.async_create_hvac_group_config(group_id)
+                try:
+                    await self._api.async_update_hvac_group_config(
+                        config["id"], {"exclude": exclude}
+                    )
+                    await self._api.async_apply_hvac_group_config(config["id"])
+                except Exception:
+                    await self._api.async_discard_hvac_group_config(config["id"])
+                    raise
         except UnsuccessfulRequest as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -1065,12 +1583,37 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
 
         if self._hvac_group_operations is not None:
             self._hvac_group_operations[group_id] = exclude
-        self.async_set_updated_data(None)
+        self.async_set_updated_data(self._build_wiser_data())
 
     async def async_update_system_flags(self) -> None:
         """Update Wiser system flags from µGateway."""
         _LOGGER.debug("Attempting to update system flags from µGateway...")
         self._system_flags = await self._api.async_get_system_flags()
+
+    async def _fetch_touch_displays(
+        self, devices: dict[str, Device]
+    ) -> dict[str, dict[str, Any]]:
+        """Read the touch display configuration of all touch display fronts."""
+        _LOGGER.debug("Attempting to update touch display configuration...")
+        result: dict[str, dict[str, Any]] = {}
+        for device in devices.values():
+            if device.id is None or not is_self_describing_front(device):
+                continue
+            try:
+                async with self._get_device_config_lock(device.id):
+                    config = await self._api.async_get_device_config(device.id)
+                    try:
+                        if "touch_display" in config:
+                            result[device.id] = dict(config["touch_display"])
+                    finally:
+                        await self._api.async_discard_device_config(config["id"])
+            except UnsuccessfulRequest as err:
+                _LOGGER.warning(
+                    "Unable to read touch display configuration of device %s: %s",
+                    device.id,
+                    err,
+                )
+        return result
 
     async def async_update_touch_displays(self) -> None:
         """Read the touch display configuration of all touch display fronts.
@@ -1080,38 +1623,23 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         is only done once, as changes are cached when made through Home
         Assistant.
         """
-        _LOGGER.debug("Attempting to update touch display configuration...")
-        result: dict[str, dict[str, Any]] = {}
-        for device in (self._devices or {}).values():
-            if not is_self_describing_front(device):
-                continue
-            try:
-                config = await self._api.async_get_device_config(device.id)
-                try:
-                    if "touch_display" in config:
-                        result[device.id] = dict(config["touch_display"])
-                finally:
-                    await self._api.async_discard_device_config(config["id"])
-            except UnsuccessfulRequest as err:
-                _LOGGER.warning(
-                    "Unable to read touch display configuration of device %s: %s",
-                    device.id,
-                    err,
-                )
-        self._touch_displays = result
+        self._touch_displays = await self._fetch_touch_displays(self._devices or {})
 
-    async def async_set_touch_display(self, device_id: str, data: dict) -> None:
+    async def async_set_touch_display(
+        self, device_id: str, data: dict[str, Any]
+    ) -> None:
         """Change touch display settings of a device and apply them."""
         try:
-            config = await self._api.async_get_device_config(device_id)
-            try:
-                result = await self._api.async_set_device_touch_display_config(
-                    config["id"], data
-                )
-                await self._api.async_apply_device_config(config["id"])
-            except Exception:
-                await self._api.async_discard_device_config(config["id"])
-                raise
+            async with self._get_device_config_lock(device_id):
+                config = await self._api.async_get_device_config(device_id)
+                try:
+                    result = await self._api.async_set_device_touch_display_config(
+                        config["id"], data
+                    )
+                    await self._api.async_apply_device_config(config["id"])
+                except Exception:
+                    await self._api.async_discard_device_config(config["id"])
+                    raise
         except UnsuccessfulRequest as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -1121,7 +1649,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
 
         if self._touch_displays is not None:
             self._touch_displays[device_id] = dict(result)
-        self.async_set_updated_data(None)
+        self.async_set_updated_data(self._build_wiser_data())
 
     async def async_update_device_faults(self) -> None:
         """Update the pending device faults from µGateway."""
@@ -1195,30 +1723,66 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         _LOGGER.debug("Attempting to update µGateway info...")
         self._gateway_info = await self._api.async_get_info_debug()
 
+    async def _fetch_impulse_loads(self, loads: dict[int, Load]) -> dict[int, bool]:
+        """Compute impulse subtype flags for loads without mutating coordinator cache."""
+        result: dict[int, bool] = {}
+        for load in loads.values():
+            if load.type != LOAD_TYPE_ONOFF or load.sub_type != LOAD_SUBTYPE_ONOFF_DTO:
+                result[load.id] = False
+                continue
+            try:
+                async with asyncio.timeout(10):
+                    async with self._get_device_config_lock(load.device):
+                        config = await self._api.async_get_device_config(load.device)
+                        try:
+                            delay = config["outputs"][load.channel]["delay_ms"]
+                            result[load.id] = bool(delay < 10000)
+                        finally:
+                            await self._api.async_discard_device_config(config["id"])
+            except UnsuccessfulRequest as err:
+                _LOGGER.warning(
+                    "Unable to check impulse subtype of load %s: %s",
+                    load.id,
+                    err,
+                )
+        return result
+
     async def async_is_onoff_impulse_load(self, load: Load) -> bool:
         """Check if on/off load is of subtype impulse.
 
         Note: Impulse and Minuterie (delayed off) are both of the subtype "dto". The only difference is,
               that the Impulse delay ranges from 100ms to 1s and the Minuterie delay from 10s to 30min.
+              The result is cached per load and the temporary device config is discarded immediately.
         """
+        if load.id in self._impulse_loads:
+            return self._impulse_loads[load.id]
+
         if load.type != LOAD_TYPE_ONOFF or load.sub_type != LOAD_SUBTYPE_ONOFF_DTO:
+            self._impulse_loads[load.id] = False
             return False
 
-        config = await self._api.async_get_device_config(load.device)
-        delay = config["outputs"][load.channel]["delay_ms"]
+        async with self._get_device_config_lock(load.device):
+            config = await self._api.async_get_device_config(load.device)
+            try:
+                delay = config["outputs"][load.channel]["delay_ms"]
+                is_impulse = bool(delay < 10000)
+            finally:
+                await self._api.async_discard_device_config(config["id"])
 
-        return delay < 10000
+        self._impulse_loads[load.id] = is_impulse
+        return is_impulse
 
     def _sync_unknown_type_issues(
         self,
-        items: list,
+        items: list[Any],
         kind: str,
         extra_log_attrs: list[str] | None = None,
     ) -> None:
         """Create or delete HA issues for items with unknown types."""
+        base_type = Sensor if kind == "sensor" else Load
         for item in items:
             issue_id = self._issue_id(f"unknown_{kind}_type_{item.id}")
-            if type(item) is Load:
+            if type(item) is base_type:
                 extra_str = ""
                 if extra_log_attrs:
                     extra_str = (

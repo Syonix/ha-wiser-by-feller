@@ -95,6 +95,20 @@
         "name": "Identifizieren"
       }
     },
+    "event": {
+      "button_event": {
+        "name": "Taste {channel}",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "single_press": "Einfachdruck",
+              "long_press_start": "Langer Druck Beginn",
+              "long_press_end": "Langer Druck Ende"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "rssi": {
         "name": "RSSI"
@@ -384,6 +398,15 @@
     },
     "hvac_operation_failed": {
       "message": "Der Heiz-/Kühlbetrieb konnte nicht geändert werden: {error}"
+    },
+    "button_led_failed": {
+      "message": "Tasten-LED-Überschreibung konnte nicht gesteuert werden: {error}"
+    },
+    "find_button_in_progress": {
+      "message": "Der Vorgang \"Taste finden\" läuft bereits."
+    },
+    "find_button_timeout": {
+      "message": "Innerhalb von 2 Minuten wurde keine Taste gedrückt. Der Suchmodus wurde abgebrochen."
     }
   },
   "services": {

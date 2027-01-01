@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from aiowiserbyfeller import Device, Hvac, Load
@@ -9,20 +10,20 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity
 
 PARALLEL_UPDATES = 0
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Wiser binary sensor entities."""
@@ -40,8 +41,15 @@ async def async_setup_entry(
         if isinstance(load, Hvac):
             # Hvac loads are only supported as part of an HVAC group.
             continue
-        device = coordinator.devices[load.device]
-        room = coordinator.rooms[load.room] if load.room is not None else None
+        device = coordinator.devices.get(load.device)
+        if device is None:
+            _LOGGER.warning(
+                "Skipping fault sensor for load %s: missing device %s",
+                load.id,
+                load.device,
+            )
+            continue
+        room = coordinator.rooms.get(load.room) if load.room is not None else None
         entities.append(WiserFaultEntity(coordinator, load, device, room))
 
     if entities:
@@ -64,7 +72,7 @@ class WiserFaultEntity(WiserEntity, BinarySensorEntity):
         coordinator: WiserCoordinator,
         load: Load,
         device: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up the entity."""
         super().__init__(coordinator, load, device, room)
