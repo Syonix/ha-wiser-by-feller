@@ -228,6 +228,56 @@ def test_sync_unknown_type_issues_creates_issue_for_base_load(coordinator, hass)
         assert mock_create.call_args.args[2] == "unknown_load_type_99"
 
 
+def _make_bare_sensor(
+    sensor_id=77, name="Mystery Sensor", sensor_type="unknown_sensor_xyz"
+):
+    """Create a genuine Sensor instance for _sync_unknown_type_issues tests."""
+    return Sensor(
+        {"id": sensor_id, "name": name, "type": sensor_type},
+        MagicMock(),
+    )
+
+
+def test_sync_unknown_type_issues_creates_issue_for_base_sensor(coordinator, hass):
+    """Items of exact type Sensor when kind='sensor' → ir.async_create_issue called."""
+    unknown_sensor = _make_bare_sensor()
+    assert type(unknown_sensor) is Sensor
+
+    with (
+        patch(
+            "custom_components.wiser_by_feller.coordinator.ir.async_create_issue"
+        ) as mock_create,
+        patch("custom_components.wiser_by_feller.coordinator.ir.async_delete_issue"),
+    ):
+        coordinator._sync_unknown_type_issues([unknown_sensor], "sensor")
+        mock_create.assert_called_once()
+        assert mock_create.call_args.args[1] == DOMAIN
+        assert mock_create.call_args.args[2] == "unknown_sensor_type_77"
+        assert mock_create.call_args.kwargs["translation_key"] == "unknown_sensor_type"
+
+
+def test_sync_unknown_type_issues_deletes_issue_for_sensor_subclass(coordinator):
+    """Subclasses of Sensor when kind='sensor' → ir.async_delete_issue called."""
+
+    class KnownSensor(Sensor):
+        pass
+
+    known_sensor = KnownSensor({"id": 78, "name": "Known", "type": "temp"}, MagicMock())
+
+    with (
+        patch(
+            "custom_components.wiser_by_feller.coordinator.ir.async_create_issue"
+        ) as mock_create,
+        patch(
+            "custom_components.wiser_by_feller.coordinator.ir.async_delete_issue"
+        ) as mock_delete,
+    ):
+        coordinator._sync_unknown_type_issues([known_sensor], "sensor")
+        mock_create.assert_not_called()
+        mock_delete.assert_called_once()
+        assert mock_delete.call_args.args[2] == "unknown_sensor_type_78"
+
+
 def test_sync_unknown_type_issues_deletes_issue_for_known_type(coordinator):
     """Items that are NOT base Load (subclass or other type) → ir.async_delete_issue called."""
     # MagicMock(spec=Sensor): type(item) is not Load → goes to else branch
@@ -887,8 +937,21 @@ async def test_unassign_scene_flag_not_assigned_raises(coordinator, mock_api):
     mock_api.async_update_job.assert_not_awaited()
 
 
+async def test_ws_not_reconnected_before_ws_init(coordinator, mock_api, caplog):
+    """_async_update_data must not start the WebSocket before ws_init() is called."""
+    coordinator._ws.is_idle.return_value = True
+
+    with caplog.at_level(logging.WARNING):
+        await coordinator._async_update_data()
+
+    coordinator._ws.init.assert_not_called()
+    assert coordinator._ws_was_idle is False
+    assert not [r for r in caplog.records if "idle" in r.message.lower()]
+
+
 async def test_ws_idle_logs_warning_once(coordinator, mock_api, caplog):
     """WebSocket idle triggers a warning only on the first detection, not every poll."""
+    coordinator._ws_initialized = True
     coordinator._ws.is_idle.return_value = True
 
     with caplog.at_level(logging.WARNING):
@@ -902,6 +965,7 @@ async def test_ws_idle_logs_warning_once(coordinator, mock_api, caplog):
 
 async def test_ws_idle_recovery_logs_info(coordinator, mock_api, caplog):
     """After being idle, a successful reconnect logs an info recovery message."""
+    coordinator._ws_initialized = True
     coordinator._ws_was_idle = True
     coordinator._ws.is_idle.return_value = False
 
@@ -1236,3 +1300,51 @@ async def test_set_status_light_rejects_child_device(coordinator, mock_api):
 
     assert exc.value.translation_key == "device_not_found"
     mock_api.async_set_device_input_config.assert_not_awaited()
+
+
+async def test_set_status_light_discards_config_on_set_error(coordinator, mock_api):
+    """A failed input config write discards the open device config."""
+    device = _prepare_status_light(coordinator, mock_api)
+    mock_api.async_set_device_input_config.side_effect = UnsuccessfulRequest(
+        "write failed"
+    )
+    mock_api.async_discard_device_config = AsyncMock()
+
+    with patch("custom_components.wiser_by_feller.coordinator.dr.async_get") as mock_dr:
+        mock_dr.return_value.async_get.return_value = device
+        with pytest.raises(ServiceValidationError) as exc:
+            await coordinator.async_set_status_light(_status_light_call())
+
+    assert exc.value.translation_key == "status_light_failed"
+    mock_api.async_apply_device_config.assert_not_awaited()
+    mock_api.async_discard_device_config.assert_awaited_once_with("config-7")
+
+
+async def test_set_status_light_discards_config_on_apply_error(coordinator, mock_api):
+    """A failed apply discards the open device config."""
+    device = _prepare_status_light(coordinator, mock_api)
+    mock_api.async_apply_device_config.side_effect = UnsuccessfulRequest("apply failed")
+    mock_api.async_discard_device_config = AsyncMock()
+
+    with patch("custom_components.wiser_by_feller.coordinator.dr.async_get") as mock_dr:
+        mock_dr.return_value.async_get.return_value = device
+        with pytest.raises(ServiceValidationError) as exc:
+            await coordinator.async_set_status_light(_status_light_call())
+
+    assert exc.value.translation_key == "status_light_failed"
+    mock_api.async_discard_device_config.assert_awaited_once_with("config-7")
+
+
+async def test_set_status_light_does_not_discard_on_get_error(coordinator, mock_api):
+    """If opening the device config fails, discard is not called."""
+    device = _prepare_status_light(coordinator, mock_api)
+    mock_api.async_get_device_config.side_effect = UnsuccessfulRequest("busy")
+    mock_api.async_discard_device_config = AsyncMock()
+
+    with patch("custom_components.wiser_by_feller.coordinator.dr.async_get") as mock_dr:
+        mock_dr.return_value.async_get.return_value = device
+        with pytest.raises(ServiceValidationError) as exc:
+            await coordinator.async_set_status_light(_status_light_call())
+
+    assert exc.value.translation_key == "status_light_failed"
+    mock_api.async_discard_device_config.assert_not_awaited()

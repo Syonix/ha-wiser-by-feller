@@ -122,6 +122,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         self._hvac_group_operations: dict[int, str] | None = None
         self._findme_button_future: asyncio.Future | None = None
         self._ws = Websocket(host, token, _LOGGER)
+        self._ws_initialized = False
         self._ws_was_idle = False
 
     @property
@@ -335,8 +336,14 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
 
         try:
             config = await self._api.async_get_device_config(wdevice)
-            await self._api.async_set_device_input_config(config["id"], channel, data)
-            await self._api.async_apply_device_config(config["id"])
+            try:
+                await self._api.async_set_device_input_config(
+                    config["id"], channel, data
+                )
+                await self._api.async_apply_device_config(config["id"])
+            except Exception:
+                await self._api.async_discard_device_config(config["id"])
+                raise
         except UnsuccessfulRequest as err:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -717,19 +724,20 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
 
             _LOGGER.debug("Successfully updated data from µGateway.")
 
-            # Reconnect WebSocket if it has died
-            if self._ws.is_idle():
-                if not self._ws_was_idle:
-                    _LOGGER.warning(
-                        "WebSocket connection to µGateway is idle/disconnected. Reconnecting..."
-                    )
-                    self._ws_was_idle = True
-                await self.ws_close()
-                self._ws.reset_error_count()
-                self._ws.init()
-            elif self._ws_was_idle:
-                _LOGGER.info("WebSocket connection to µGateway re-established.")
-                self._ws_was_idle = False
+            # Reconnect WebSocket if it has died (only after ws_init() ran)
+            if self._ws_initialized:
+                if self._ws.is_idle():
+                    if not self._ws_was_idle:
+                        _LOGGER.warning(
+                            "WebSocket connection to µGateway is idle/disconnected. Reconnecting..."
+                        )
+                        self._ws_was_idle = True
+                    await self.ws_close()
+                    self._ws.reset_error_count()
+                    self._ws.init()
+                elif self._ws_was_idle:
+                    _LOGGER.info("WebSocket connection to µGateway re-established.")
+                    self._ws_was_idle = False
 
         except asyncio.TimeoutError as err:
             raise UpdateFailedUnreachable(
@@ -762,6 +770,7 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
 
     def ws_init(self) -> None:
         """Set up websocket with µGateway to receive load updates."""
+        self._ws_initialized = True
         self._ws.subscribe(self.ws_update_data)
         self._ws.init()
         # WebSocket reconnection is handled in _async_update_data()
@@ -1216,9 +1225,10 @@ class WiserCoordinator(DataUpdateCoordinator[None]):
         extra_log_attrs: list[str] | None = None,
     ) -> None:
         """Create or delete HA issues for items with unknown types."""
+        base_type = Sensor if kind == "sensor" else Load
         for item in items:
             issue_id = self._issue_id(f"unknown_{kind}_type_{item.id}")
-            if type(item) is Load:
+            if type(item) is base_type:
                 extra_str = ""
                 if extra_log_attrs:
                     extra_str = (

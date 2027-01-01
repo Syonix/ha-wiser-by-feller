@@ -87,14 +87,16 @@ class WiserOnOffEntity(WiserEntity, LightEntity):
         await self._load.async_switch_on()
 
         # Prevent state showing as on - off - on due to slightly delayed websocket update
-        self._load.raw_state["bri"] = 100
+        if self._load.raw_state is not None:
+            self._load.raw_state["bri"] = 10000
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off device load."""
         await self._load.async_switch_off()
 
         # Prevent state showing as off - on - off due to slightly delayed websocket update
-        self._load.raw_state["bri"] = 0
+        if self._load.raw_state is not None:
+            self._load.raw_state["bri"] = 0
 
 
 class WiserDimEntity(WiserEntity, LightEntity):
@@ -117,33 +119,40 @@ class WiserDimEntity(WiserEntity, LightEntity):
     @property
     def is_on(self) -> bool | None:
         """Return device state."""
+        if self._load.raw_state is None:
+            return None
         bri = self._load.raw_state.get("bri")
         return bri > 0 if bri is not None else None
 
     @property
     def brightness(self):
         """Return the brightness of this light between 0..255."""
+        if self._load.raw_state is None:
+            return None
         bri = self._load.raw_state.get("bri")
         return wiser_to_brightness(bri) if bri is not None else None
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on device load."""
-        if ATTR_BRIGHTNESS in kwargs:
-            await self._load.async_set_bri(
-                brightness_to_wiser(kwargs.get(ATTR_BRIGHTNESS, 255))
-            )
+        bri_kw = kwargs.get(ATTR_BRIGHTNESS)
+        if bri_kw is not None:
+            bri = brightness_to_wiser(bri_kw)
+            await self._load.async_set_bri(bri)
+            if self._load.raw_state is not None:
+                self._load.raw_state["bri"] = bri
         else:
             await self._load.async_switch_on()
-
-        # Prevent state showing as on - off - on due to slightly delayed websocket update
-        self._load.raw_state["bri"] = 100
+            # Prevent state showing as on - off - on due to slightly delayed websocket update
+            if self._load.raw_state is not None:
+                self._load.raw_state["bri"] = self._load.raw_state.get("bri") or 10000
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off device load."""
         await self._load.async_switch_off()
 
         # Prevent state showing as off - on - off due to slightly delayed websocket update
-        self._load.raw_state["bri"] = 0
+        if self._load.raw_state is not None:
+            self._load.raw_state["bri"] = 0
 
 
 class WiserDimTwEntity(WiserEntity, LightEntity):
@@ -158,18 +167,24 @@ class WiserDimTwEntity(WiserEntity, LightEntity):
     @property
     def is_on(self) -> bool | None:
         """Return device state."""
+        if self._load.raw_state is None:
+            return None
         bri = self._load.raw_state.get("bri")
         return bri > 0 if bri is not None else None
 
     @property
     def brightness(self) -> int | None:
         """Return the brightness of this light between 0..255."""
+        if self._load.raw_state is None:
+            return None
         bri = self._load.raw_state.get("bri")
         return wiser_to_brightness(bri) if bri is not None else None
 
     @property
     def color_temp_kelvin(self) -> int | None:
         """Return the current color temperature in Kelvin."""
+        if self._load.raw_state is None:
+            return None
         return self._load.raw_state.get("ct")
 
     async def async_turn_on(self, **kwargs: Any) -> None:
@@ -180,25 +195,34 @@ class WiserDimTwEntity(WiserEntity, LightEntity):
         if bri_kw is not None and ct_kw is not None:
             bri = brightness_to_wiser(bri_kw)
             await self._load.async_set_bri_ct(bri, ct_kw)
-            self._load.raw_state["bri"] = bri
-            self._load.raw_state["ct"] = ct_kw
+            if self._load.raw_state is not None:
+                self._load.raw_state["bri"] = bri
+                self._load.raw_state["ct"] = ct_kw
         elif ct_kw is not None:
-            current_bri = self._load.raw_state.get("bri") or 10000
+            current_bri = (
+                self._load.raw_state.get("bri")
+                if self._load.raw_state is not None
+                else None
+            ) or 10000
             await self._load.async_set_bri_ct(current_bri, ct_kw)
-            self._load.raw_state["bri"] = current_bri
-            self._load.raw_state["ct"] = ct_kw
+            if self._load.raw_state is not None:
+                self._load.raw_state["bri"] = current_bri
+                self._load.raw_state["ct"] = ct_kw
         elif bri_kw is not None:
             bri = brightness_to_wiser(bri_kw)
             await self._load.async_set_bri(bri)
-            self._load.raw_state["bri"] = bri
+            if self._load.raw_state is not None:
+                self._load.raw_state["bri"] = bri
         else:
             await self._load.async_switch_on()
-            self._load.raw_state["bri"] = 100
+            if self._load.raw_state is not None:
+                self._load.raw_state["bri"] = self._load.raw_state.get("bri") or 10000
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off device load."""
         await self._load.async_switch_off()
-        self._load.raw_state["bri"] = 0
+        if self._load.raw_state is not None:
+            self._load.raw_state["bri"] = 0
 
 
 class WiserDimRgbwEntity(WiserEntity, LightEntity):
@@ -211,18 +235,24 @@ class WiserDimRgbwEntity(WiserEntity, LightEntity):
     @property
     def is_on(self) -> bool | None:
         """Return device state."""
+        if self._load.raw_state is None:
+            return None
         bri = self._load.raw_state.get("bri")
         return bri > 0 if bri is not None else None
 
     @property
     def brightness(self) -> int | None:
         """Return the brightness of this light between 0..255."""
+        if self._load.raw_state is None:
+            return None
         bri = self._load.raw_state.get("bri")
         return wiser_to_brightness(bri) if bri is not None else None
 
     @property
     def rgbw_color(self) -> tuple[int, int, int, int] | None:
         """Return the current RGBW color as a 4-tuple of 0..255 ints."""
+        if self._load.raw_state is None:
+            return None
         rs = self._load.raw_state
         r, g, b, w = rs.get("red"), rs.get("green"), rs.get("blue"), rs.get("white")
         if r is None or g is None or b is None or w is None:
@@ -239,23 +269,34 @@ class WiserDimRgbwEntity(WiserEntity, LightEntity):
             bri = (
                 brightness_to_wiser(bri_kw)
                 if bri_kw is not None
-                else (self._load.raw_state.get("bri") or 10000)
+                else (
+                    (
+                        self._load.raw_state.get("bri")
+                        if self._load.raw_state is not None
+                        else None
+                    )
+                    or 10000
+                )
             )
             await self._load.async_set_bri_rgbw(bri, r, g, b, w)
-            self._load.raw_state["bri"] = bri
-            self._load.raw_state["red"] = r
-            self._load.raw_state["green"] = g
-            self._load.raw_state["blue"] = b
-            self._load.raw_state["white"] = w
+            if self._load.raw_state is not None:
+                self._load.raw_state["bri"] = bri
+                self._load.raw_state["red"] = r
+                self._load.raw_state["green"] = g
+                self._load.raw_state["blue"] = b
+                self._load.raw_state["white"] = w
         elif bri_kw is not None:
             bri = brightness_to_wiser(bri_kw)
             await self._load.async_set_bri(bri)
-            self._load.raw_state["bri"] = bri
+            if self._load.raw_state is not None:
+                self._load.raw_state["bri"] = bri
         else:
             await self._load.async_switch_on()
-            self._load.raw_state["bri"] = 100
+            if self._load.raw_state is not None:
+                self._load.raw_state["bri"] = self._load.raw_state.get("bri") or 10000
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off device load."""
         await self._load.async_switch_off()
-        self._load.raw_state["bri"] = 0
+        if self._load.raw_state is not None:
+            self._load.raw_state["bri"] = 0

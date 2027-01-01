@@ -1,6 +1,7 @@
 """Tests for sensor platform entities."""
 
 from datetime import datetime
+import importlib
 import logging
 from unittest.mock import MagicMock, patch
 
@@ -20,10 +21,17 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import PERCENTAGE, UnitOfRatio, UnitOfSpeed, UnitOfTemperature
+from homeassistant.const import (
+    CONCENTRATION_PARTS_PER_MILLION,
+    PERCENTAGE,
+    UnitOfRatio,
+    UnitOfSpeed,
+    UnitOfTemperature,
+)
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 
+from custom_components.wiser_by_feller import const as const_mod
 from custom_components.wiser_by_feller.const import DOMAIN
 from custom_components.wiser_by_feller.coordinator import WiserCoordinator
 from custom_components.wiser_by_feller.sensor import (
@@ -652,3 +660,43 @@ def test_last_reboot_hysteresis_prevents_update():
     coord.system_health["uptime"] = 3600
     first_value = entity.native_value
     assert isinstance(first_value, datetime)
+
+
+def test_last_reboot_returns_none_when_system_health_missing():
+    """WiserLastRebootEntity.native_value returns None when system_health is None."""
+    coord = _make_coordinator()
+    coord.system_health = None
+    entity = WiserLastRebootEntity(coord)
+    entity.hass = None
+    assert entity.native_value is None
+
+
+def test_last_reboot_returns_none_when_uptime_missing():
+    """WiserLastRebootEntity.native_value returns None when uptime key is absent."""
+    coord = _make_coordinator()
+    coord.system_health = {}
+    entity = WiserLastRebootEntity(coord)
+    entity.hass = None
+    assert entity.native_value is None
+
+
+def test_last_reboot_handles_zero_uptime():
+    """WiserLastRebootEntity.native_value handles uptime == 0."""
+    coord = _make_coordinator()
+    coord.system_health = {"uptime": 0}
+    entity = WiserLastRebootEntity(coord)
+    entity.hass = None
+    assert isinstance(entity.native_value, datetime)
+
+
+def test_const_unit_parts_per_million_legacy_ha():
+    """UNIT_PARTS_PER_MILLION falls back to CONCENTRATION_PARTS_PER_MILLION on HA <2026.7."""
+    try:
+        with (
+            patch("homeassistant.const.MAJOR_VERSION", 2026),
+            patch("homeassistant.const.MINOR_VERSION", 6),
+        ):
+            reloaded = importlib.reload(const_mod)
+            assert reloaded.UNIT_PARTS_PER_MILLION == CONCENTRATION_PARTS_PER_MILLION
+    finally:
+        importlib.reload(const_mod)
