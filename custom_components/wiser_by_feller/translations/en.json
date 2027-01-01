@@ -384,6 +384,15 @@
     },
     "hvac_operation_failed": {
       "message": "Unable to change the heating/cooling operation: {error}"
+    },
+    "button_led_failed": {
+      "message": "Failed to control button LED override: {error}"
+    },
+    "find_button_in_progress": {
+      "message": "Find button operation already in progress."
+    },
+    "find_button_timeout": {
+      "message": "No button was pressed within 2 minutes. Find-me mode cancelled."
     }
   },
   "services": {

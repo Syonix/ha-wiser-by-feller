@@ -9,7 +9,9 @@ if (MAJOR_VERSION, MINOR_VERSION) >= (2026, 7):
 
     UNIT_PARTS_PER_MILLION: str = UnitOfRatio.PARTS_PER_MILLION
 else:
-    pass
+    from homeassistant.const import CONCENTRATION_PARTS_PER_MILLION
+
+    UNIT_PARTS_PER_MILLION = CONCENTRATION_PARTS_PER_MILLION
 
 DOMAIN = "wiser_by_feller"
 # Repair issue ids from before they were prefixed with the config entry id.

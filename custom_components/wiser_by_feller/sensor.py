@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
@@ -30,7 +30,6 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     LIGHT_LUX,
     PERCENTAGE,
@@ -51,9 +50,10 @@ from homeassistant.util import dt as dt_util
 from slugify import slugify
 
 from .const import DOMAIN, UNIT_PARTS_PER_MILLION
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity
 from .firmware import WiserFirmwareDeploymentCoordinator
+from .util import gateway_identifier
 
 PARALLEL_UPDATES = 0
 _LOGGER = logging.getLogger(__name__)
@@ -64,7 +64,7 @@ RESTART_DELTA_THRESHOLD = 120
 class GatewaySensorEntityDescription(SensorEntityDescription):
     """Describes a Wiser µGateway system health sensor entity."""
 
-    value_fn: Callable[[dict], datetime | StateType]
+    value_fn: Callable[[dict[str, Any]], datetime | StateType]
     min_api_version: int = 0
 
 
@@ -172,7 +172,7 @@ def get_sensor_unique_id(sensor: Sensor) -> str | None:
 
 async def _async_migrate_sensor_unique_ids(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     coordinator: WiserCoordinator,
 ) -> None:
     """Migrate sensor unique IDs from the legacy format without channel.
@@ -220,17 +220,9 @@ async def _async_migrate_sensor_unique_ids(
     await er.async_migrate_entries(hass, entry.entry_id, _migrate)
 
 
-def _gateway_identifier(coordinator: WiserCoordinator) -> str:
-    """Return the gateway identifier, falling back to the config entry title."""
-    if coordinator.gateway is not None:
-        return coordinator.gateway.combined_serial_number
-    assert coordinator.config_entry is not None
-    return coordinator.config_entry.title
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Wiser sensor entities."""
@@ -240,7 +232,7 @@ async def async_setup_entry(
     await _async_migrate_sensor_unique_ids(hass, entry, coordinator)
 
     assert coordinator.devices is not None
-    assert coordinator.states is not None
+    assert coordinator.sensor_states is not None
     assert coordinator.rooms is not None
 
     if coordinator.gateway is None:
@@ -264,7 +256,11 @@ async def async_setup_entry(
         )
 
     for sensor in coordinator.sensors.values() if coordinator.sensors else []:
-        device = coordinator.devices.get(sensor.device)
+        device = (
+            coordinator.devices.get(sensor.device)
+            if sensor.device is not None
+            else None
+        )
         if device is None:
             _LOGGER.warning(
                 "Sensor %s references unknown device %s, skipping",
@@ -272,7 +268,9 @@ async def async_setup_entry(
                 sensor.device,
             )
             continue
-        state = coordinator.states.get(sensor.id)
+        state = (
+            coordinator.sensor_states.get(sensor.id) if sensor.id is not None else None
+        )
         if state is not None:
             sensor.raw_data = state
 
@@ -339,7 +337,7 @@ class WiserSystemHealthEntity(CoordinatorEntity["WiserCoordinator"], SensorEntit
     ) -> None:
         """Set up the entity."""
         super().__init__(coordinator, entity_description)
-        self.gateway = _gateway_identifier(coordinator)
+        self.gateway = gateway_identifier(coordinator)
         slugify_gateway = slugify(f"{self.gateway}", separator="_")
         self.entity_description = entity_description
         self._attr_translation_key = entity_description.key
@@ -366,7 +364,7 @@ class WiserLastRebootEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity)
     def __init__(self, coordinator: WiserCoordinator) -> None:
         """Set up the entity."""
         super().__init__(coordinator)
-        self.gateway = _gateway_identifier(coordinator)
+        self.gateway = gateway_identifier(coordinator)
         slugify_gateway = slugify(f"{self.gateway}", separator="_")
         self._attr_translation_key = "last_reboot"
         self._attr_unique_id = self.coordinator_context = (
@@ -378,17 +376,19 @@ class WiserLastRebootEntity(CoordinatorEntity["WiserCoordinator"], SensorEntity)
         self._attr_has_entity_name = True
 
     @property
-    def native_value(self) -> datetime:
+    def native_value(self) -> datetime | None:
         """Return the value reported by the sensor.
 
         The API returns seconds since reboot. If we ingest that in HA, we have a state change each second,
         which is not ideal. Therefore, we calculate the timestamp of the last reboot. We return the new value only,
         if it differs more than the configured threshold.
         """
-        assert self.coordinator.system_health is not None
-        new_value = dt_util.utcnow() - dt_util.dt.timedelta(
-            seconds=self.coordinator.system_health["uptime"]
-        )
+        if self.coordinator.system_health is None:
+            return None
+        uptime = self.coordinator.system_health.get("uptime")
+        if uptime is None:
+            return None
+        new_value = dt_util.utcnow() - timedelta(seconds=uptime)
 
         if self.hass:
             current = self.hass.states.get(self.entity_id)
@@ -429,8 +429,7 @@ class WiserFirmwareDeploymentEntity(
     ) -> None:
         """Set up the entity."""
         super().__init__(deployment)
-        assert coordinator.gateway is not None
-        serial = coordinator.gateway.combined_serial_number
+        serial = gateway_identifier(coordinator)
         self._attr_unique_id = f"{slugify(serial, separator='_')}_firmware_deployment"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
 
@@ -460,7 +459,7 @@ class WiserSensorEntity(WiserEntity):
         self,
         coordinator: WiserCoordinator,
         device: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
         sensor: Sensor,
     ) -> None:
         """Set up the sensor entity."""
@@ -472,8 +471,8 @@ class WiserSensorEntity(WiserEntity):
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
-        if self.coordinator.states is not None:
-            state = self.coordinator.states.get(self._sensor.id)
+        if self.coordinator.sensor_states is not None and self._sensor.id is not None:
+            state = self.coordinator.sensor_states.get(self._sensor.id)
             if state is not None:
                 self._sensor.raw_data = state
         self.async_write_ha_state()
@@ -482,7 +481,15 @@ class WiserSensorEntity(WiserEntity):
 class WiserTemperatureSensorEntity(WiserSensorEntity, SensorEntity):
     """A Wiser room temperature sensor entity."""
 
-    def __init__(self, coordinator, device, room, sensor: Temperature):
+    _sensor: Temperature
+
+    def __init__(
+        self,
+        coordinator: WiserCoordinator,
+        device: Device,
+        room: dict[str, Any] | None,
+        sensor: Temperature,
+    ) -> None:
         """Set up the temperature sensor entity."""
         super().__init__(coordinator, device, room, sensor)
         self._attr_device_class = SensorDeviceClass.TEMPERATURE
@@ -494,7 +501,8 @@ class WiserTemperatureSensorEntity(WiserSensorEntity, SensorEntity):
     @property
     def native_value(self) -> float | None:
         """Return the current temperature."""
-        return self._sensor.value_temperature
+        val = self._sensor.value_temperature
+        return float(val) if val is not None else None
 
     @property
     def native_unit_of_measurement(self) -> str | None:
@@ -505,7 +513,15 @@ class WiserTemperatureSensorEntity(WiserSensorEntity, SensorEntity):
 class WiserIlluminanceSensorEntity(WiserSensorEntity, SensorEntity):
     """A Wiser illuminance sensor entity."""
 
-    def __init__(self, coordinator, device, room, sensor: Brightness):
+    _sensor: Brightness
+
+    def __init__(
+        self,
+        coordinator: WiserCoordinator,
+        device: Device,
+        room: dict[str, Any] | None,
+        sensor: Brightness,
+    ) -> None:
         """Set up the illuminance sensor entity."""
         super().__init__(coordinator, device, room, sensor)
         self._attr_device_class = SensorDeviceClass.ILLUMINANCE
@@ -515,7 +531,8 @@ class WiserIlluminanceSensorEntity(WiserSensorEntity, SensorEntity):
     @property
     def native_value(self) -> float | None:
         """Return the current illuminance."""
-        return self._sensor.value_brightness
+        val = self._sensor.value_brightness
+        return float(val) if val is not None else None
 
     @property
     def native_unit_of_measurement(self) -> str | None:
@@ -526,7 +543,15 @@ class WiserIlluminanceSensorEntity(WiserSensorEntity, SensorEntity):
 class WiserHumiditySensorEntity(WiserSensorEntity, SensorEntity):
     """A Wiser humidity sensor entity."""
 
-    def __init__(self, coordinator, device, room, sensor: Humidity):
+    _sensor: Humidity
+
+    def __init__(
+        self,
+        coordinator: WiserCoordinator,
+        device: Device,
+        room: dict[str, Any] | None,
+        sensor: Humidity,
+    ) -> None:
         """Set up the humidity sensor entity."""
         super().__init__(coordinator, device, room, sensor)
         self._attr_device_class = SensorDeviceClass.HUMIDITY
@@ -536,7 +561,8 @@ class WiserHumiditySensorEntity(WiserSensorEntity, SensorEntity):
     @property
     def native_value(self) -> float | None:
         """Return the current relative humidity."""
-        return self._sensor.value_humidity
+        val = self._sensor.value_humidity
+        return float(val) if val is not None else None
 
     @property
     def native_unit_of_measurement(self) -> str | None:
@@ -547,7 +573,15 @@ class WiserHumiditySensorEntity(WiserSensorEntity, SensorEntity):
 class WiserCo2SensorEntity(WiserSensorEntity, SensorEntity):
     """A Wiser CO2 sensor entity."""
 
-    def __init__(self, coordinator, device, room, sensor: Co2):
+    _sensor: Co2
+
+    def __init__(
+        self,
+        coordinator: WiserCoordinator,
+        device: Device,
+        room: dict[str, Any] | None,
+        sensor: Co2,
+    ) -> None:
         """Set up the CO2 sensor entity."""
         super().__init__(coordinator, device, room, sensor)
         self._attr_device_class = SensorDeviceClass.CO2
@@ -557,7 +591,8 @@ class WiserCo2SensorEntity(WiserSensorEntity, SensorEntity):
     @property
     def native_value(self) -> float | None:
         """Return the current CO2 concentration."""
-        return self._sensor.value_co2
+        val = self._sensor.value_co2
+        return float(val) if val is not None else None
 
     @property
     def native_unit_of_measurement(self) -> str | None:
@@ -568,7 +603,15 @@ class WiserCo2SensorEntity(WiserSensorEntity, SensorEntity):
 class WiserWindSpeedSensorEntity(WiserSensorEntity, SensorEntity):
     """A Wiser wind speed sensor entity."""
 
-    def __init__(self, coordinator, device, room, sensor: Wind):
+    _sensor: Wind
+
+    def __init__(
+        self,
+        coordinator: WiserCoordinator,
+        device: Device,
+        room: dict[str, Any] | None,
+        sensor: Wind,
+    ) -> None:
         """Set up the wind speed sensor entity."""
         super().__init__(coordinator, device, room, sensor)
         self._attr_device_class = SensorDeviceClass.WIND_SPEED
@@ -578,7 +621,8 @@ class WiserWindSpeedSensorEntity(WiserSensorEntity, SensorEntity):
     @property
     def native_value(self) -> int | None:
         """Return the current wind speed."""
-        return self._sensor.value_wind_speed
+        val = self._sensor.value_wind_speed
+        return int(val) if val is not None else None
 
     @property
     def native_unit_of_measurement(self) -> str | None:
@@ -589,7 +633,15 @@ class WiserWindSpeedSensorEntity(WiserSensorEntity, SensorEntity):
 class WiserRainSensorEntity(WiserSensorEntity, BinarySensorEntity):
     """A Wiser rain sensor entity."""
 
-    def __init__(self, coordinator, device, room, sensor: Rain):
+    _sensor: Rain
+
+    def __init__(
+        self,
+        coordinator: WiserCoordinator,
+        device: Device,
+        room: dict[str, Any] | None,
+        sensor: Rain,
+    ) -> None:
         """Set up the rain sensor entity."""
         super().__init__(coordinator, device, room, sensor)
         self._attr_translation_key = "rain"
@@ -597,13 +649,22 @@ class WiserRainSensorEntity(WiserSensorEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool | None:
         """Return the current rain state."""
-        return self._sensor.value_rain
+        val = self._sensor.value_rain
+        return bool(val) if val is not None else None
 
 
 class WiserHailSensorEntity(WiserSensorEntity, BinarySensorEntity):
     """A Wiser hail sensor entity."""
 
-    def __init__(self, coordinator, device, room, sensor: Hail):
+    _sensor: Hail
+
+    def __init__(
+        self,
+        coordinator: WiserCoordinator,
+        device: Device,
+        room: dict[str, Any] | None,
+        sensor: Hail,
+    ) -> None:
         """Set up the hail sensor entity."""
         super().__init__(coordinator, device, room, sensor)
         self._attr_translation_key = "hail"
@@ -611,13 +672,22 @@ class WiserHailSensorEntity(WiserSensorEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool | None:
         """Return the current hail state."""
-        return self._sensor.value_hail
+        val = self._sensor.value_hail
+        return bool(val) if val is not None else None
 
 
 class WiserWindowSensorEntity(WiserSensorEntity, BinarySensorEntity):
     """A Wiser window sensor entity."""
 
-    def __init__(self, coordinator, device, room, sensor: Window):
+    _sensor: Window
+
+    def __init__(
+        self,
+        coordinator: WiserCoordinator,
+        device: Device,
+        room: dict[str, Any] | None,
+        sensor: Window,
+    ) -> None:
         """Set up the window sensor entity."""
         super().__init__(coordinator, device, room, sensor)
         self._attr_device_class = BinarySensorDeviceClass.WINDOW
@@ -625,4 +695,5 @@ class WiserWindowSensorEntity(WiserSensorEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool | None:
         """Return True if the window is open."""
-        return self._sensor.value_window
+        val = self._sensor.value_window
+        return bool(val) if val is not None else None

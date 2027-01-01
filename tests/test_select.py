@@ -1,5 +1,6 @@
 """Tests for the release channel select entity."""
 
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import ClientResponseError
@@ -59,6 +60,25 @@ async def test_release_channel_unknown_logged_on_change(caplog):
     await entity.async_update()
 
     assert caplog.text.count("Unknown firmware release channel: BAR") == 1
+
+
+async def test_release_channel_logs_recovery_info(caplog):
+    """Transitioning from unavailable back to available logs an INFO message."""
+    coord = _make_coordinator()
+    coord.api.async_get_updates_channel.side_effect = UnsuccessfulRequest("down")
+    entity = WiserReleaseChannelEntity(coord)
+
+    with caplog.at_level(logging.INFO):
+        await entity.async_update()
+        assert entity.available is False
+        coord.api.async_get_updates_channel.side_effect = None
+        await entity.async_update()
+
+    assert entity.available is True
+    assert any(
+        r.levelno == logging.INFO and "available again" in r.message
+        for r in caplog.records
+    )
 
 
 async def test_release_channel_unavailable_on_error():

@@ -9,14 +9,13 @@ from aiowiserbyfeller import Device, Hvac, HvacGroup, Load
 from aiowiserbyfeller.const import BUTTON_ON, EVENT_CLICK
 from aiowiserbyfeller.enum import BlinkPattern
 from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .climate import WiserHvacGroupDeviceEntity, resolve_room
 from .const import HA_BLUE
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 from .entity import WiserEntity
 
 PARALLEL_UPDATES = 0
@@ -25,21 +24,32 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Wiser button entities."""
     coordinator: WiserCoordinator = entry.runtime_data
 
     assert coordinator.loads is not None
-    assert coordinator.states is not None
+    assert coordinator.load_states is not None
     assert coordinator.devices is not None
     assert coordinator.rooms is not None
     entities: list[WiserEntity] = []
     for load in coordinator.loads.values():
-        load.raw_state = coordinator.states[load.id]
-        device = coordinator.devices[load.device]
-        room = coordinator.rooms[load.room] if load.room is not None else None
+        raw_state = coordinator.load_states.get(load.id)
+        if raw_state is None:
+            _LOGGER.warning(
+                "Skipping button load %s: missing state in coordinator", load.id
+            )
+            continue
+        device = coordinator.devices.get(load.device)
+        if device is None:
+            _LOGGER.warning(
+                "Skipping button load %s: missing device %s", load.id, load.device
+            )
+            continue
+        load.raw_state = raw_state
+        room = coordinator.rooms.get(load.room) if load.room is not None else None
 
         if not isinstance(load, Hvac):
             # Hvac loads are only supported as part of an HVAC group.
@@ -66,8 +76,10 @@ async def async_setup_entry(
         if thermostat is None:
             continue
 
-        room = resolve_room(coordinator, group)
-        entities.append(WiserClimatePingEntity(coordinator, group, thermostat, room))
+        climate_room = resolve_room(coordinator, group)
+        entities.append(
+            WiserClimatePingEntity(coordinator, group, thermostat, climate_room)
+        )
 
     if entities:
         async_add_entities(entities)
@@ -87,7 +99,7 @@ class WiserPingEntity(WiserEntity, ButtonEntity):
         coordinator: WiserCoordinator,
         load: Load | None,
         device: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up wiser ping button entity."""
         super().__init__(coordinator, load, device, room)
@@ -97,7 +109,7 @@ class WiserPingEntity(WiserEntity, ButtonEntity):
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
 
     @property
-    def translation_key(self):
+    def translation_key(self) -> str:
         """Return the translation key to translate the entity's name and states."""
         return "identify"
 
@@ -110,6 +122,7 @@ class WiserPingEntity(WiserEntity, ButtonEntity):
         if self._load:
             await self._load.async_ping(10000, BlinkPattern.RAMP, HA_BLUE)
         else:
+            assert self._device.id is not None
             await self.coordinator.async_ping_device(self._device.id)
 
 
@@ -127,7 +140,7 @@ class WiserClimatePingEntity(WiserHvacGroupDeviceEntity, WiserEntity, ButtonEnti
         coordinator: WiserCoordinator,
         hvac_group: HvacGroup,
         thermostat: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up wiser ping button entity."""
         super().__init__(coordinator, None, None, room)
@@ -140,7 +153,7 @@ class WiserClimatePingEntity(WiserHvacGroupDeviceEntity, WiserEntity, ButtonEnti
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
 
     @property
-    def translation_key(self):
+    def translation_key(self) -> str:
         """Return the translation key to translate the entity's name and states."""
         return "identify"
 
@@ -151,11 +164,18 @@ class WiserClimatePingEntity(WiserHvacGroupDeviceEntity, WiserEntity, ButtonEnti
     async def async_press(self, **kwargs: Any) -> None:
         """Ping the load or device to illuminate the button."""
         assert self.coordinator.loads is not None
-        for load_id in self._hvac_group.loads:
-            await self.coordinator.loads[load_id].async_ping(
-                10000, BlinkPattern.RAMP, HA_BLUE
-            )
+        for load_id in self._hvac_group.loads or []:
+            load = self.coordinator.loads.get(load_id)
+            if load is None:
+                _LOGGER.warning(
+                    "Skipping ping for missing HVAC load %s in group %s",
+                    load_id,
+                    self._hvac_group.id,
+                )
+                continue
+            await load.async_ping(10000, BlinkPattern.RAMP, HA_BLUE)
 
+        assert self._thermostat.id is not None
         await self.coordinator.async_ping_device(self._thermostat.id)
 
 
@@ -172,7 +192,7 @@ class WiserImpulseEntity(WiserEntity, ButtonEntity):
         coordinator: WiserCoordinator,
         load: Load,
         device: Device,
-        room: dict | None,
+        room: dict[str, Any] | None,
     ) -> None:
         """Set up wiser impulse button entity."""
         super().__init__(coordinator, load, device, room)
