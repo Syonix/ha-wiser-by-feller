@@ -147,6 +147,7 @@ def mock_coordinator(mock_config_entry, mock_gateway):
     coord.hvac_groups = {}
     coord.system_flags = []
     coord.system_health = MOCK_SYSTEM_HEALTH
+    coord.system_health_updated_at = None
 
     # Gateway
     coord.gateway = mock_gateway

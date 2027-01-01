@@ -1,6 +1,7 @@
 """Tests for WiserCoordinator."""
 
 import asyncio
+from datetime import UTC, datetime
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -360,7 +361,7 @@ def test_ws_update_data_load_updates_states(coordinator):
     coordinator._states = {1: {"bri": 0}}
     new_state = {"bri": 10000}
 
-    with patch.object(coordinator, "async_set_updated_data"):
+    with patch.object(coordinator, "async_update_listeners"):
         coordinator.ws_update_data({"load": {"id": 1, "state": new_state}})
 
     assert coordinator._states[1] == new_state
@@ -371,7 +372,7 @@ def test_ws_update_data_sensor_updates_states(coordinator):
     coordinator._states = {5: {}}
     sensor_data = {"id": 5, "temperature": 21.5}
 
-    with patch.object(coordinator, "async_set_updated_data"):
+    with patch.object(coordinator, "async_update_listeners"):
         coordinator.ws_update_data({"sensor": sensor_data})
 
     assert coordinator._states[5] == sensor_data
@@ -382,7 +383,7 @@ def test_ws_update_data_hvacgroup_updates_states(coordinator):
     coordinator._states = {10: {}}
     hvac_state = {"mode": "heat", "temp": 22.0}
 
-    with patch.object(coordinator, "async_set_updated_data"):
+    with patch.object(coordinator, "async_update_listeners"):
         coordinator.ws_update_data({"hvacgroup": {"id": 10, "state": hvac_state}})
 
     assert coordinator._states[10] == hvac_state
@@ -397,7 +398,7 @@ def test_ws_update_data_flag_updates_existing_flag(coordinator):
     coordinator._states = {}
     coordinator._system_flags = [flag]
 
-    with patch.object(coordinator, "async_set_updated_data") as mock_update:
+    with patch.object(coordinator, "async_update_listeners") as mock_update:
         coordinator.ws_update_data(
             {"flag": {"id": 152, "symbol": "warning", "value": True, "name": "Warnung"}}
         )
@@ -411,7 +412,7 @@ def test_ws_update_data_flag_adds_unknown_flag(coordinator):
     coordinator._states = {}
     coordinator._system_flags = []
 
-    with patch.object(coordinator, "async_set_updated_data") as mock_update:
+    with patch.object(coordinator, "async_update_listeners") as mock_update:
         coordinator.ws_update_data({"flag": {"id": 5, "symbol": "new", "value": True}})
 
     assert len(coordinator._system_flags) == 1
@@ -425,7 +426,7 @@ def test_ws_update_data_button_fires_bus_event(coordinator):
     coordinator.config_entry = MagicMock(entry_id="abc123")
     coordinator.hass = MagicMock()
 
-    with patch.object(coordinator, "async_set_updated_data") as mock_update:
+    with patch.object(coordinator, "async_update_listeners") as mock_update:
         coordinator.ws_update_data(
             {"button": {"id": 53, "cmd": {"event": "press", "type": "down"}}}
         )
@@ -446,11 +447,41 @@ def test_ws_update_data_noop_when_states_none(coordinator):
     """ws_update_data returns early when _states is not yet populated."""
     coordinator._states = None
 
-    with patch.object(coordinator, "async_set_updated_data") as mock_update:
+    with patch.object(coordinator, "async_update_listeners") as mock_update:
         coordinator.ws_update_data({"load": {"id": 1, "state": {}}})
 
     mock_update.assert_not_called()
     assert coordinator._states is None
+
+
+def test_ws_update_data_does_not_reset_poll_timer(coordinator):
+    """WebSocket updates notify listeners without calling async_set_updated_data."""
+    coordinator._states = {1: {"bri": 0}}
+
+    with (
+        patch.object(coordinator, "async_update_listeners") as mock_listeners,
+        patch.object(coordinator, "async_set_updated_data") as mock_set_updated,
+    ):
+        coordinator.ws_update_data({"load": {"id": 1, "state": {"bri": 5000}}})
+
+    mock_listeners.assert_called_once()
+    mock_set_updated.assert_not_called()
+
+
+async def test_update_system_health_records_timestamp(coordinator, mock_api):
+    """async_update_system_health records the UTC fetch timestamp."""
+    now = datetime(2026, 12, 31, 12, 0, 0, tzinfo=UTC)
+    health = {"uptime": 3600, "mem_free": 80688}
+    mock_api.async_get_system_health = AsyncMock(return_value=health)
+
+    with patch(
+        "custom_components.wiser_by_feller.coordinator.dt_util.utcnow",
+        return_value=now,
+    ):
+        await coordinator.async_update_system_health()
+
+    assert coordinator.system_health == health
+    assert coordinator.system_health_updated_at == now
 
 
 # ── resolve_managed_button_fields ─────────────────────────────────────────────
