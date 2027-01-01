@@ -70,10 +70,12 @@
     "step": {
       "init": {
         "data": {
-          "allow_missing_gateway_data": "Fehlende µGateway-Daten zulassen"
+          "allow_missing_gateway_data": "Fehlende µGateway-Daten zulassen",
+          "binary_sensor_domain": "Plattform für Regen-, Hagel- und Fenstersensoren"
         },
         "data_description": {
-          "allow_missing_gateway_data": "Standardmässig schlägt die Einrichtung fehl, wenn Felder wie `fw_version` oder `serial_nr` für Geräte in der API-Antwort fehlen. Aktiviere diese Option zu Debug-Zwecken, um die Prüfung zu deaktivieren. WARNUNG: Mit Vorsicht verwenden, dies kann Entitäts-IDs und Funktionalität beeinträchtigen!"
+          "allow_missing_gateway_data": "Standardmässig schlägt die Einrichtung fehl, wenn Felder wie `fw_version` oder `serial_nr` für Geräte in der API-Antwort fehlen. Aktiviere diese Option zu Debug-Zwecken, um die Prüfung zu deaktivieren. WARNUNG: Mit Vorsicht verwenden, dies kann Entitäts-IDs und Funktionalität beeinträchtigen!",
+          "binary_sensor_domain": "Wähle, ob Regen-, Hagel- und Fenstersensoren als binary_sensor-Entitäten (empfohlen für Neuinstallationen) oder unter sensor (Legacy-Kompatibilität für bestehende Installationen) erstellt werden."
         }
       }
     }
@@ -93,6 +95,23 @@
     "button": {
       "identify": {
         "name": "Identifizieren"
+      },
+      "trigger_job": {
+        "name": "Job {job_id} auslösen"
+      }
+    },
+    "event": {
+      "button_event": {
+        "name": "Taste {channel}",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "single_press": "Einfachdruck",
+              "long_press_start": "Langer Druck Beginn",
+              "long_press_end": "Langer Druck Ende"
+            }
+          }
+        }
       }
     },
     "sensor": {
@@ -169,6 +188,31 @@
       },
       "sockets": {
         "name": "Sockets"
+      },
+      "valve_opening": {
+        "name": "Ventilöffnung"
+      },
+      "devices_count": {
+        "name": "Geräteanzahl"
+      },
+      "devices_synced": {
+        "name": "Synchronisierte Geräte"
+      },
+      "devices_max_last_seen": {
+        "name": "Maximale Zeit seit letzter Meldung"
+      },
+      "last_seen": {
+        "name": "Zuletzt gesehen"
+      },
+      "clock_drift": {
+        "name": "Uhrzeitabweichung"
+      },
+      "ntp_synced": {
+        "name": "NTP-Synchronisierung",
+        "state": {
+          "synced": "Synchronisiert",
+          "unsynced": "Nicht synchronisiert"
+        }
       }
     },
     "update": {
@@ -179,6 +223,32 @@
     "binary_sensor": {
       "fault": {
         "name": "Störung"
+      },
+      "hvac_window_open": {
+        "name": "Fenster offen"
+      },
+      "hvac_sensor_error": {
+        "name": "Sensorfehler"
+      },
+      "hvac_valve_error": {
+        "name": "Ventilfehler"
+      },
+      "hvac_excluded": {
+        "name": "Heizen/Kühlen gesperrt"
+      },
+      "rain": {
+        "name": "Regen",
+        "state": {
+          "on": "Regen erkannt",
+          "off": "Kein Regen"
+        }
+      },
+      "hail": {
+        "name": "Hagel",
+        "state": {
+          "on": "Hagel erkannt",
+          "off": "Kein Hagel"
+        }
       }
     },
     "select": {
@@ -226,6 +296,12 @@
       "options": {
         "0": "Primär (obere Hälfte / Plus einer Wippe)",
         "1": "Sekundär (untere Hälfte / Minus einer Wippe)"
+      }
+    },
+    "binary_sensor_domain": {
+      "options": {
+        "binary_sensor": "Binärsensor (empfohlen)",
+        "sensor": "Sensor (Legacy)"
       }
     }
   },
@@ -384,6 +460,15 @@
     },
     "hvac_operation_failed": {
       "message": "Der Heiz-/Kühlbetrieb konnte nicht geändert werden: {error}"
+    },
+    "button_led_failed": {
+      "message": "Tasten-LED-Überschreibung konnte nicht gesteuert werden: {error}"
+    },
+    "find_button_in_progress": {
+      "message": "Der Vorgang \"Taste finden\" läuft bereits."
+    },
+    "find_button_timeout": {
+      "message": "Innerhalb von 2 Minuten wurde keine Taste gedrückt. Der Suchmodus wurde abgebrochen."
     }
   },
   "services": {

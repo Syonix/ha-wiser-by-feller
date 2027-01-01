@@ -1,6 +1,7 @@
 """Tests for sensor platform entities."""
 
-from datetime import datetime
+from datetime import UTC, datetime
+import importlib
 import logging
 from unittest.mock import MagicMock, patch
 
@@ -10,6 +11,7 @@ from aiowiserbyfeller import (
     Device,
     Hail,
     Humidity,
+    HvacGroup,
     Rain,
     Temperature,
     Wind,
@@ -20,19 +22,38 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import PERCENTAGE, UnitOfRatio, UnitOfSpeed, UnitOfTemperature
+from homeassistant.const import (
+    CONCENTRATION_PARTS_PER_MILLION,
+    PERCENTAGE,
+    UnitOfRatio,
+    UnitOfSpeed,
+    UnitOfTemperature,
+)
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 
-from custom_components.wiser_by_feller.const import DOMAIN
+from custom_components.wiser_by_feller import const as const_mod
+from custom_components.wiser_by_feller.const import (
+    BINARY_SENSOR_DOMAIN_BINARY,
+    BINARY_SENSOR_DOMAIN_SENSOR,
+    DOMAIN,
+    OPTIONS_BINARY_SENSOR_DOMAIN,
+)
 from custom_components.wiser_by_feller.coordinator import WiserCoordinator
 from custom_components.wiser_by_feller.sensor import (
+    GW_DEVICE_INFO_SENSORS,
     GW_SENSORS,
+    WiserClockDriftEntity,
     WiserCo2SensorEntity,
+    WiserDeviceLastSeenEntity,
+    WiserDevicesInfoEntity,
+    WiserFirmwareDeploymentEntity,
     WiserHailSensorEntity,
     WiserHumiditySensorEntity,
+    WiserHvacValveLevelEntity,
     WiserIlluminanceSensorEntity,
     WiserLastRebootEntity,
+    WiserNtpSyncedEntity,
     WiserRainSensorEntity,
     WiserSystemHealthEntity,
     WiserTemperatureSensorEntity,
@@ -84,6 +105,8 @@ def _make_device():
     device.a_name = "Druckschalter 1K"
     device.combined_serial_number = "011110_B_000064"
     device.outputs = []
+    device.raw_data = {}
+    device.last_seen = None
     return device
 
 
@@ -231,6 +254,10 @@ async def test_sensor_setup_entry_without_gateway_adds_gateway_and_weather_senso
     mock_coordinator.assigned_thermostats = {}
 
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={OPTIONS_BINARY_SENSOR_DOMAIN: BINARY_SENSOR_DOMAIN_SENSOR},
+    )
     mock_config_entry.runtime_data = mock_coordinator
 
     added = []
@@ -520,7 +547,7 @@ async def test_temperature_sensor_excluded_when_assigned_to_hvac(
     # Mark this device as assigned thermostat
     mock_coordinator.sensors = {temp_sensor.id: temp_sensor}
     mock_coordinator.devices = {device.id: device}
-    mock_coordinator.states = {temp_sensor.id: {}}
+    mock_coordinator.sensor_states = {temp_sensor.id: {}}
     mock_coordinator.assigned_thermostats = {device.id: 10}  # assigned to group 10
     mock_coordinator.gateway_api_major_version = 6
 
@@ -560,7 +587,7 @@ async def test_ntc_sensor_created_when_assigned_to_hvac(
 
     mock_coordinator.sensors = {163: room_sensor, 166: ntc_sensor}
     mock_coordinator.devices = {device.id: device}
-    mock_coordinator.states = {}
+    mock_coordinator.sensor_states = {}
     mock_coordinator.assigned_thermostats = {device.id: 10}
 
     mock_config_entry.add_to_hass(hass)
@@ -605,7 +632,7 @@ async def test_sensor_unique_id_migration(hass, mock_config_entry, mock_coordina
 
     mock_coordinator.sensors = {163: room_sensor, 166: ntc_sensor}
     mock_coordinator.devices = {device.id: device}
-    mock_coordinator.states = {}
+    mock_coordinator.sensor_states = {}
 
     mock_config_entry.add_to_hass(hass)
     ent_reg = er.async_get(hass)
@@ -652,3 +679,319 @@ def test_last_reboot_hysteresis_prevents_update():
     coord.system_health["uptime"] = 3600
     first_value = entity.native_value
     assert isinstance(first_value, datetime)
+
+
+def test_last_reboot_returns_none_when_system_health_missing():
+    """WiserLastRebootEntity.native_value returns None when system_health is None."""
+    coord = _make_coordinator()
+    coord.system_health = None
+    entity = WiserLastRebootEntity(coord)
+    entity.hass = None
+    assert entity.native_value is None
+
+
+def test_last_reboot_returns_none_when_uptime_missing():
+    """WiserLastRebootEntity.native_value returns None when uptime key is absent."""
+    coord = _make_coordinator()
+    coord.system_health = {}
+    entity = WiserLastRebootEntity(coord)
+    entity.hass = None
+    assert entity.native_value is None
+
+
+def test_last_reboot_handles_zero_uptime():
+    """WiserLastRebootEntity.native_value handles uptime == 0."""
+    coord = _make_coordinator()
+    coord.system_health = {"uptime": 0}
+    entity = WiserLastRebootEntity(coord)
+    entity.hass = None
+    assert isinstance(entity.native_value, datetime)
+
+
+def test_const_unit_parts_per_million_legacy_ha():
+    """UNIT_PARTS_PER_MILLION falls back to CONCENTRATION_PARTS_PER_MILLION on HA <2026.7."""
+    try:
+        with (
+            patch("homeassistant.const.MAJOR_VERSION", 2026),
+            patch("homeassistant.const.MINOR_VERSION", 6),
+        ):
+            reloaded = importlib.reload(const_mod)
+            assert reloaded.UNIT_PARTS_PER_MILLION == CONCENTRATION_PARTS_PER_MILLION
+    finally:
+        importlib.reload(const_mod)
+
+
+# ── missing gateway fallback (PR #105) ───────────────────────────────────────
+
+
+async def test_sensor_setup_missing_gateway_uses_title_fallback(
+    hass, mock_config_entry, mock_coordinator, caplog
+):
+    """When gateway is None, sensor setup logs a warning and falls back to entry title."""
+    mock_coordinator.gateway = None
+    mock_coordinator.sensor_states = {}
+    mock_coordinator.devices = {}
+    mock_coordinator.rooms = {}
+    mock_coordinator.sensors = {}
+    mock_coordinator.config_entry = mock_config_entry
+    mock_config_entry.add_to_hass(hass)
+
+    with (
+        caplog.at_level("WARNING"),
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    gw_warnings = [
+        r
+        for r in caplog.records
+        if "gateway device is not recognized" in r.message.lower()
+        and "sensor" in r.message.lower()
+    ]
+    assert len(gw_warnings) == 1
+
+    ent_reg = er.async_get(hass)
+    assert (
+        ent_reg.async_get_entity_id("sensor", DOMAIN, "test_wiser_last_reboot")
+        is not None
+    )
+    assert (
+        ent_reg.async_get_entity_id("sensor", DOMAIN, "test_wiser_flash_free")
+        is not None
+    )
+
+
+# ── WiserHvacValveLevelEntity ─────────────────────────────────────────────────
+
+
+def test_hvac_valve_level_sensor():
+    """Valve opening sensor converts 0..10000 to percentage and handles None."""
+    group = MagicMock(spec=HvacGroup)
+    group.id = 10
+    group.heating_cooling_level = 6550
+    thermostat = _make_device()
+    coord = _make_coordinator()
+    coord.hvac_states = {}
+    entity = WiserHvacValveLevelEntity(coord, group, thermostat, None)
+
+    assert entity.suggested_display_precision == 1
+    assert entity.native_value == 65.5
+    assert entity.native_unit_of_measurement == PERCENTAGE
+
+    group.heating_cooling_level = None
+    assert entity.native_value is None
+
+
+# ── devices/info, last_seen, and sensor metadata ─────────────────────────────
+
+
+def test_devices_info_and_last_seen_sensors():
+    """GW devices/info and per-device last_seen sensors stay disabled by default."""
+    coord = _make_coordinator()
+    coord.devices_info = {"count": 12, "synced": True, "max_last_seen": 45}
+    coord.loads = {}
+    device = _make_device()
+    device.last_seen = 18
+    coord.devices = {device.id: device}
+
+    info_entities = {
+        desc.key: WiserDevicesInfoEntity(coord, desc) for desc in GW_DEVICE_INFO_SENSORS
+    }
+    assert info_entities["devices_count"].native_value == 12
+    assert info_entities["devices_synced"].native_value is True
+    assert info_entities["devices_max_last_seen"].native_value == 45
+    assert all(
+        e.entity_registry_enabled_default is False for e in info_entities.values()
+    )
+
+    last_seen = WiserDeviceLastSeenEntity(coord, device)
+    assert last_seen.native_value == 18
+    assert last_seen.entity_registry_enabled_default is False
+
+
+def test_sensor_metadata_extra_state_attributes():
+    """Optional sensor metadata attrs are exposed when non-None."""
+    coord = _make_coordinator()
+    sensor = _make_sensor(Wind)
+    sensor.cardinal_direction = "NW"
+    sensor.displayed_name = "Roof Wind"
+    sensor.weather_station_sensor = True
+    entity = WiserWindSpeedSensorEntity(coord, _make_device(), None, sensor)
+
+    assert entity.extra_state_attributes == {
+        "cardinal_direction": "NW",
+        "displayed_name": "Roof Wind",
+        "weather_station_sensor": True,
+    }
+
+
+def test_gw_sensors_noisy_defaults_disabled():
+    """Noisy GW diagnostic sensors default to disabled in the entity registry."""
+    by_key = {desc.key: desc for desc in GW_SENSORS}
+    for key in ("wlan_resets", "max_tasks", "reboot_cause", "sockets"):
+        assert by_key[key].entity_registry_enabled_default is False
+
+
+def test_clock_drift_and_ntp_synced_sensors():
+    """Clock drift and NTP sync sensors stay disabled by default and use ENUM."""
+    coord = _make_coordinator()
+    coord.clock_drift_seconds = 1.5
+    coord.ntp_config = {"interval": 6, "urls": ["pool.ntp.org"], "synced": True}
+
+    drift = WiserClockDriftEntity(coord)
+    ntp = WiserNtpSyncedEntity(coord)
+    assert drift.native_value == 1.5
+    assert drift.entity_registry_enabled_default is False
+    assert ntp.device_class == SensorDeviceClass.ENUM
+    assert ntp.options == ["synced", "unsynced"]
+    assert ntp.native_value == "synced"
+    assert ntp.entity_registry_enabled_default is False
+
+    coord.ntp_config = {"interval": 6, "urls": [], "synced": False}
+    assert ntp.native_value == "unsynced"
+
+
+async def test_rain_hail_window_soft_migration_domain_gating(
+    hass, mock_config_entry, mock_coordinator
+):
+    """Rain/hail/window register under binary_sensor by default, or sensor if legacy."""
+    device = _make_device()
+    rain = _make_sensor(Rain, sensor_id=1, device_id=device.id, channel=1)
+    rain.value_rain = True
+    hail = _make_sensor(Hail, sensor_id=2, device_id=device.id, channel=2)
+    hail.value_hail = False
+    window = _make_sensor(Window, sensor_id=3, device_id=device.id, channel=3)
+    window.value_window = True
+
+    mock_coordinator.sensors = {1: rain, 2: hail, 3: window}
+    mock_coordinator.devices = {device.id: device}
+    mock_coordinator.sensor_states = {}
+    mock_coordinator.device_faults = None
+
+    # Default (binary_sensor) mode.
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={OPTIONS_BINARY_SENSOR_DOMAIN: BINARY_SENSOR_DOMAIN_BINARY},
+    )
+    with (
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert len(hass.states.async_entity_ids("binary_sensor")) == 3
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Legacy (sensor) mode.
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={OPTIONS_BINARY_SENSOR_DOMAIN: BINARY_SENSOR_DOMAIN_SENSOR},
+    )
+    with (
+        patch("custom_components.wiser_by_feller.Auth"),
+        patch("custom_components.wiser_by_feller.WiserByFellerAPI"),
+        patch(
+            "custom_components.wiser_by_feller.WiserCoordinator",
+            return_value=mock_coordinator,
+        ),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    ent_reg = er.async_get(hass)
+    assert ent_reg.async_get_entity_id("sensor", DOMAIN, f"{device.id}_1_rain")
+    assert ent_reg.async_get_entity_id("sensor", DOMAIN, f"{device.id}_2_hail")
+    assert ent_reg.async_get_entity_id("sensor", DOMAIN, f"{device.id}_3_window")
+
+
+def test_wind_speed_float_precision():
+    """Wind speed sensor returns float m/s with display precision 1."""
+    coord = _make_coordinator()
+    sensor = _make_sensor(Wind)
+    sensor.value_wind_speed = 4.6
+    entity = WiserWindSpeedSensorEntity(coord, _make_device(), None, sensor)
+    assert entity.native_value == 4.6
+    assert entity.suggested_display_precision == 1
+
+
+def test_last_reboot_hysteresis_and_extra_sensor_updates(hass):
+    """Cover last_reboot hysteresis, invalid state, and sensor coordinator updates."""
+    coord = _make_coordinator()
+    entity = WiserLastRebootEntity(coord)
+    entity.hass = hass
+    entity.entity_id = "sensor.test_last_reboot"
+
+    coord.system_health["uptime"] = 3600
+    initial = entity.native_value
+    assert isinstance(initial, datetime)
+    hass.states.async_set(entity.entity_id, initial.replace(tzinfo=UTC).isoformat())
+    # Within 120s threshold -> keeps previous timestamp.
+    coord.system_health["uptime"] = 3610
+    assert entity.native_value == initial
+
+    # Invalid stored state string -> recomputes cleanly.
+    hass.states.async_set(entity.entity_id, "not-a-timestamp")
+    assert isinstance(entity.native_value, datetime)
+
+    # Deployment entity idle + deploying attrs.
+    deployment = MagicMock()
+    deployment.data = None
+    dep_ent = WiserFirmwareDeploymentEntity(coord, deployment)
+    assert dep_ent.native_value == "idle"
+    assert dep_ent.extra_state_attributes is None
+
+    deployment.data = MagicMock(
+        started="2026-12-28T10:00:00Z",
+        estimated_end="2026-12-28T10:15:00Z",
+        estimated_minutes=15,
+        firmware="6.0.51",
+    )
+    assert dep_ent.native_value == "deploying"
+    assert dep_ent.extra_state_attributes["firmware"] == "6.0.51"
+
+    # Coordinator update callbacks on health and devices/info entities.
+    health_ent = WiserSystemHealthEntity(
+        coord, next(d for d in GW_SENSORS if d.key == "flash_free")
+    )
+    health_ent.async_write_ha_state = MagicMock()
+    coord.system_health = {"flash_free": 999}
+    health_ent._handle_coordinator_update()
+    assert health_ent.native_value == 999
+
+    info_ent = WiserDevicesInfoEntity(
+        coord, next(d for d in GW_DEVICE_INFO_SENSORS if d.key == "devices_count")
+    )
+    info_ent.async_write_ha_state = MagicMock()
+    coord.devices_info = {"count": 42}
+    info_ent._handle_coordinator_update()
+    assert info_ent.native_value == 42
+
+    # WiserHvacValveLevelEntity update callback & WiserNtpSyncedEntity None/enum metadata.
+    group = MagicMock(spec=HvacGroup)
+    group.id = 7
+    group.heating_cooling_level = 2500
+    valve = WiserHvacValveLevelEntity(coord, group, _make_device(), None)
+    valve.async_write_ha_state = MagicMock()
+    coord.hvac_states = {7: {"heating_cooling_level": 5000}}
+    valve._handle_coordinator_update()
+    valve.async_write_ha_state.assert_called_once()
+    assert group.raw_state == {"heating_cooling_level": 5000}
+
+    coord.ntp_config = None
+    ntp = WiserNtpSyncedEntity(coord)
+    assert ntp.native_value is None
+    assert ntp.device_class == SensorDeviceClass.ENUM
+    assert ntp.options == ["synced", "unsynced"]

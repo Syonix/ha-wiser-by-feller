@@ -13,10 +13,28 @@ The toggle itself and the LED feedback are two independent pieces. Start with th
 
 ### 1. The toggle
 
-A registered button fires the [`wiser_by_feller_button_event`](button-triggers.md) event, so toggling is a plain event automation without a scene or system flag:
+A registered button exposes an [`event.*` entity](button-triggers.md) (standard
+Home Assistant button event types: `single_press`, `long_press_start`,
+`long_press_end`) and also fires the legacy `wiser_by_feller_button_event` bus
+event. Toggling works without a scene or system flag:
 
 ```yaml
 - alias: "Wiser button toggles Hue lamp"
+  triggers:
+    - trigger: button.pressed
+      target:
+        entity_id: event.living_room_switch_button_0
+  actions:
+    - action: light.toggle
+      target:
+        entity_id: light.hue_lamp
+```
+
+For older automations (or Generation A scripts), you can also match the legacy
+bus event:
+
+```yaml
+- alias: "Wiser button toggles Hue lamp (legacy bus event)"
   triggers:
     - trigger: event
       event_type: wiser_by_feller_button_event

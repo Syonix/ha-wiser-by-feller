@@ -23,7 +23,6 @@ from homeassistant.components.update import (
     UpdateEntity,
     UpdateEntityFeature,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -33,7 +32,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import slugify
 
 from .const import DOMAIN
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
+from .util import gateway_identifier
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -99,7 +99,7 @@ def _format_section(section: str) -> str:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the Wiser firmware update entity."""
@@ -132,7 +132,7 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
         assert coordinator.gateway is not None
         self.coordinator = coordinator
         gateway = coordinator.gateway
-        serial = gateway.combined_serial_number
+        serial = gateway_identifier(coordinator)
         self._attr_unique_id = f"{slugify(serial, separator='_')}_firmware"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, serial)})
         # The µGateway runs its main firmware on the C block and a K+ bus
@@ -144,6 +144,7 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
         self._pending: list[dict[str, Any]] = []
         self._deploying = False
         self._release_notes: str | None = None
+        self._updates_status: dict[str, Any] | None = None
         self._changelog: dict[tuple[str, str], str | None] = {}
         self._attr_release_url = CHANGELOG_URL
 
@@ -182,6 +183,8 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
             self._attr_available = False
             return
 
+        if not self._attr_available:
+            _LOGGER.info("Firmware update status is available again")
         self._attr_available = True
         installed_by_id = {fw["FWID"]: fw["version"] for fw in installed}
         self._pending = [fw for fw in deployed if fw.get("new")]
@@ -219,6 +222,24 @@ class WiserFirmwareUpdateEntity(UpdateEntity):
             installed_by_id,
             any(fw["FWID"] in self._gateway_fw_ids for fw in self._pending),
         )
+
+        try:
+            status = await self.coordinator.api.async_get_updates_status()
+            if isinstance(status, dict):
+                self._updates_status = status
+        except REQUEST_ERRORS as err:
+            _LOGGER.debug("Unable to fetch updates status: %s", err)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose cloud update status metadata when available."""
+        if not self._updates_status:
+            return {}
+        attrs: dict[str, Any] = {}
+        for key in ("channel_summary", "installation_clearance"):
+            if key in self._updates_status:
+                attrs[key] = self._updates_status[key]
+        return attrs
 
     def _build_release_info(
         self, installed_by_id: dict[str, str], gateway_pending: bool

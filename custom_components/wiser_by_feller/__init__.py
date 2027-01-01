@@ -8,7 +8,7 @@ from typing import Any, NoReturn
 from aiowiserbyfeller import Auth, UnsuccessfulRequest, WiserByFellerAPI
 from aiowiserbyfeller.enum import BlinkPattern
 from aiowiserbyfeller.util import parse_wiser_device_ref_c
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, MAJOR_VERSION, MINOR_VERSION, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
@@ -22,6 +22,8 @@ import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    BINARY_SENSOR_DOMAIN_BINARY,
+    BINARY_SENSOR_DOMAIN_SENSOR,
     CONF_IMPORTUSER,
     DOMAIN,
     IMPORT_USER_UNKNOWN,
@@ -32,9 +34,11 @@ from .const import (
     MIN_FIRMWARE_BUTTON_LED_OVERRIDE,
     MIN_FIRMWARE_MANAGED_BUTTONS,
     MIN_FIRMWARE_STATUS_LIGHT_COLOR_OFF,
+    OPTIONS_BINARY_SENSOR_DOMAIN,
 )
-from .coordinator import WiserCoordinator
+from .coordinator import WiserConfigEntry, WiserCoordinator
 from .firmware import WiserFirmwareDeploymentCoordinator
+from .util import gateway_identifier, rgb_tuple_to_hex
 from .validation import vol
 
 _LOGGER = logging.getLogger(__name__)
@@ -48,6 +52,7 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.CLIMATE,
     Platform.COVER,
+    Platform.EVENT,
     Platform.LIGHT,
     Platform.NUMBER,
     Platform.SCENE,
@@ -77,7 +82,10 @@ ATTR_CONFIG_ENTRY_ID = "config_entry_id"
 ATTR_DEVICE = "device"
 ATTR_CHANNEL = "channel"
 ATTR_REGISTER_UNMANAGED = "register_unmanaged"
+ATTR_COLOR = "color"
 ATTR_COLOR_OFF = "color_off"
+ATTR_BRIGHTNESS_ON = "brightness_on"
+ATTR_BRIGHTNESS_OFF = "brightness_off"
 ATTR_SYMBOL = "symbol"
 ATTR_VALUE = "value"
 ATTR_NAME = "name"
@@ -85,11 +93,6 @@ ATTR_SCENE_ENTITY_ID = "scene_entity_id"
 ATTR_FLAG_ENTITY_ID = "flag_entity_id"
 
 SYSTEM_FLAG_SYMBOL_REGEX = r"^[A-Za-z0-9_]+$"
-
-
-def rgb_tuple_to_hex(rgb: tuple[int, int, int]) -> str:
-    """Convert RGB tuple to hex color."""
-    return "#{:02x}{:02x}{:02x}".format(*rgb)
 
 
 def validate_rgb_color(value: Any) -> tuple[int, int, int]:
@@ -103,6 +106,23 @@ def validate_rgb_color(value: Any) -> tuple[int, int, int]:
 
     return rgb[0], rgb[1], rgb[2]
 
+
+STATUS_LIGHT_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_DEVICE): cv.string,
+        vol.Required(ATTR_COLOR, default=(26, 188, 242)): validate_rgb_color,
+        vol.Optional(ATTR_COLOR_OFF): validate_rgb_color,
+        vol.Required(ATTR_CHANNEL, default="0"): vol.All(
+            vol.Coerce(str), vol.In(["0", "1", "2", "3"])
+        ),
+        vol.Required(ATTR_BRIGHTNESS_ON, default=100): vol.All(
+            vol.Coerce(int), vol.Range(min=0, max=100)
+        ),
+        vol.Optional(ATTR_BRIGHTNESS_OFF): vol.All(
+            vol.Coerce(int), vol.Range(min=0, max=100)
+        ),
+    }
+)
 
 SET_BUTTON_LED_OVERRIDE_SCHEMA = vol.Schema(
     {
@@ -215,7 +235,11 @@ def _raise_button_led_error(err: UnsuccessfulRequest) -> None:
             translation_domain=DOMAIN,
             translation_key="device_firmware_too_old",
         ) from err
-    raise ServiceValidationError(str(err)) from err
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="button_led_failed",
+        translation_placeholders={"error": str(err)},
+    ) from err
 
 
 def _resolve_coordinator(
@@ -236,7 +260,8 @@ def _resolve_coordinator(
     if entry_id is not None:
         for entry in loaded:
             if entry.entry_id == entry_id:
-                return entry.runtime_data
+                coord: WiserCoordinator = entry.runtime_data
+                return coord
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="no_gateway_loaded",
@@ -252,7 +277,8 @@ def _resolve_coordinator(
             translation_domain=DOMAIN,
             translation_key="specify_gateway",
         )
-    return loaded[0].runtime_data
+    default_coord: WiserCoordinator = loaded[0].runtime_data
+    return default_coord
 
 
 def _resolve_flag_entity(
@@ -448,7 +474,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         device = result.get("device")
         channel = result.get("channel")
 
-        fields: dict = {"room_name": None, "device_name": None, "scene_name": None}
+        fields: dict[str, Any] = {
+            "room_name": None,
+            "device_name": None,
+            "scene_name": None,
+        }
 
         if (
             button_id is None
@@ -493,6 +523,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         button = await coordinator.async_register_button(
             call.data[ATTR_DEVICE], call.data[ATTR_CHANNEL]
         )
+        assert button.id is not None
         fields = coordinator.resolve_managed_button_fields(button.id)
         return {
             "button_id": button.id,
@@ -579,7 +610,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         flag_values = await coordinator.async_unassign_scene_flag(job_id, flag_id)
         return {"job_id": job_id, "flag_values": flag_values}
 
-    hass.services.async_register(DOMAIN, SERVICE_STATUS_LIGHT, handle_status_light)
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_STATUS_LIGHT,
+        handle_status_light,
+        schema=STATUS_LIGHT_SCHEMA,
+    )
     hass.services.async_register(
         DOMAIN,
         SERVICE_SET_BUTTON_LED_OVERRIDE,
@@ -651,7 +687,34 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, entry: WiserConfigEntry) -> bool:
+    """Migrate config entry from v1 to v2 with zero-breakage binary sensor default."""
+    if entry.version == 1:
+        registry = er.async_get(hass)
+        has_legacy_sensor = any(
+            entity_entry.domain == "sensor"
+            and entity_entry.unique_id.endswith(("_rain", "_hail", "_window"))
+            for entity_entry in er.async_entries_for_config_entry(
+                registry, entry.entry_id
+            )
+        )
+        new_options = dict(entry.options)
+        new_options.setdefault(
+            OPTIONS_BINARY_SENSOR_DOMAIN,
+            BINARY_SENSOR_DOMAIN_SENSOR
+            if has_legacy_sensor
+            else BINARY_SENSOR_DOMAIN_BINARY,
+        )
+        hass.config_entries.async_update_entry(entry, options=new_options, version=2)
+    return True
+
+
+async def _async_update_listener(hass: HomeAssistant, entry: WiserConfigEntry) -> None:
+    """Reload the config entry when options change."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: WiserConfigEntry) -> bool:
     """Set up Wiser by Feller from a config entry."""
     # Entries created before the import user was persisted have no record of the
     # user the configuration was copied from. The original choice is not
@@ -664,29 +727,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     session = async_get_clientsession(hass)
-    auth = Auth(session, entry.data["host"], token=entry.data["token"])
+    auth = Auth(
+        session,
+        entry.data["host"],
+        token=entry.data["token"],
+        max_concurrency=2,
+    )
     api = WiserByFellerAPI(auth)
 
     async_remove_legacy_issues(hass)
 
     wiser_coordinator = WiserCoordinator(
-        hass, api, entry.data["host"], entry.data["token"], entry.options
+        hass,
+        api,
+        entry.data["host"],
+        entry.data["token"],
+        entry.options,
+        session=session,
+        config_entry=entry,
     )
-    wiser_coordinator.ws_init()
 
     entry.runtime_data = wiser_coordinator
 
     await wiser_coordinator.async_config_entry_first_refresh()
+    wiser_coordinator.ws_init()
     await async_setup_gateway(hass, entry, wiser_coordinator)
     await async_setup_firmware_deployment(hass, entry, wiser_coordinator)
     await async_remove_stale_devices(hass, entry, wiser_coordinator)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     return True
 
 
 async def async_setup_firmware_deployment(
-    hass: HomeAssistant, entry: ConfigEntry, coordinator: WiserCoordinator
+    hass: HomeAssistant, entry: WiserConfigEntry, coordinator: WiserCoordinator
 ) -> None:
     """Track firmware deployments, if the µGateway reports them."""
     if coordinator.gateway is None:
@@ -700,16 +775,49 @@ async def async_setup_firmware_deployment(
         coordinator.firmware_deployment = deployment
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: WiserConfigEntry) -> bool:
     """Unload a config entry."""
     coordinator: WiserCoordinator = entry.runtime_data
-    await coordinator.ws_close()
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unload_ok:
+        await coordinator.ws_close()
+    return unload_ok
+
+
+def _expected_device_identifiers(coord: WiserCoordinator) -> set[str]:
+    """Return the set of active device identifiers tracked by the coordinator."""
+    expected: set[str] = {gateway_identifier(coord)}
+    for load in (coord.loads or {}).values():
+        expected.add(f"{load.device}_{load.channel}")
+    for device in (coord.devices or {}).values():
+        if device.id is not None:
+            expected.add(device.id)
+    for hvac_group in (coord.hvac_groups or {}).values():
+        if hvac_group.thermostat_ref is not None:
+            expected.add(f"{hvac_group.thermostat_ref.unprefixed_address}_hvac_group")
+    return expected
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant,
+    entry: WiserConfigEntry,
+    device_entry: dr.DeviceEntry,
+) -> bool:
+    """Allow removing a device entry only if it is no longer active on the gateway."""
+    coord: WiserCoordinator = entry.runtime_data
+    if coord.loads is None or coord.devices is None:
+        return False
+
+    expected = _expected_device_identifiers(coord)
+    return not any(
+        domain == DOMAIN and identifier in expected
+        for domain, identifier in device_entry.identifiers
+    )
 
 
 async def async_remove_stale_devices(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     coord: WiserCoordinator,
 ) -> None:
     """Remove device registry entries no longer present in the Wiser gateway.
@@ -725,23 +833,7 @@ async def async_remove_stale_devices(
         return
 
     device_registry = dr.async_get(hass)
-
-    expected: set[str] = set()
-
-    if coord.gateway is not None:
-        expected.add(coord.gateway.combined_serial_number)
-    else:
-        expected.add(entry.title)
-
-    for load in coord.loads.values():
-        expected.add(f"{load.device}_{load.channel}")
-
-    for device in coord.devices.values():
-        expected.add(device.id)
-
-    for hvac_group in (coord.hvac_groups or {}).values():
-        if hvac_group.thermostat_ref is not None:
-            expected.add(f"{hvac_group.thermostat_ref.unprefixed_address}_hvac_group")
+    expected = _expected_device_identifiers(coord)
 
     for device_entry in dr.async_entries_for_config_entry(
         device_registry, entry.entry_id
@@ -762,11 +854,12 @@ async def async_remove_stale_devices(
 
 async def async_setup_gateway(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: WiserConfigEntry,
     coord: WiserCoordinator,
 ) -> None:
     """Set up the gateway device."""
     assert coord.config_entry is not None
+    gw_identifier = gateway_identifier(coord)
     if coord.gateway is None:
         _LOGGER.warning(
             "The gateway device is not recognized in the coordinator, which can happen if option "
@@ -774,14 +867,12 @@ async def async_setup_gateway(
             "Please fix the root cause and disable the option."
         )
 
-        gateway_identifier = coord.config_entry.title
         name = "Unknown µGateway"
         model = None
         sw_version = None
         hw_version = None
     else:
         assert coord.gateway_info is not None
-        gateway_identifier = coord.gateway.combined_serial_number
         generation = parse_wiser_device_ref_c(coord.gateway.c["comm_ref"])["generation"]
         name = f"{coord.config_entry.title} µGateway"
         model = coord.gateway.c_name
@@ -807,7 +898,7 @@ async def async_setup_gateway(
     gateway_device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         configuration_url=f"http://{coord.api_host}",
-        identifiers={(DOMAIN, gateway_identifier)},
+        identifiers={(DOMAIN, gw_identifier)},
         manufacturer=MANUFACTURER,
         model=model,
         name=name,

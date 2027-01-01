@@ -9,7 +9,9 @@ if (MAJOR_VERSION, MINOR_VERSION) >= (2026, 7):
 
     UNIT_PARTS_PER_MILLION: str = UnitOfRatio.PARTS_PER_MILLION
 else:
-    pass
+    from homeassistant.const import CONCENTRATION_PARTS_PER_MILLION
+
+    UNIT_PARTS_PER_MILLION = CONCENTRATION_PARTS_PER_MILLION
 
 DOMAIN = "wiser_by_feller"
 # Repair issue ids from before they were prefixed with the config entry id.
@@ -22,6 +24,9 @@ CONF_IMPORTUSER = "import_user"
 # the import user was persisted). Distinguishes "we don't know" from a real user.
 IMPORT_USER_UNKNOWN = "<unknown>"
 OPTIONS_ALLOW_MISSING_GATEWAY_DATA = "allow_missing_gateway_data"
+OPTIONS_BINARY_SENSOR_DOMAIN = "binary_sensor_domain"
+BINARY_SENSOR_DOMAIN_BINARY = "binary_sensor"
+BINARY_SENSOR_DOMAIN_SENSOR = "sensor"
 HA_BLUE = "#1abcf2"
 LED_OFF_COLOR = "#000000"
 MIN_FIRMWARE_BUTTON_LED_OVERRIDE = (6, 0, 41)

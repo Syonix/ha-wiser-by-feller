@@ -70,10 +70,12 @@
     "step": {
       "init": {
         "data": {
-          "allow_missing_gateway_data": "Allow missing µGateway data"
+          "allow_missing_gateway_data": "Allow missing µGateway data",
+          "binary_sensor_domain": "Rain, hail & window sensor platform"
         },
         "data_description": {
-          "allow_missing_gateway_data": "By default, the setup fails if fields like `fw_version` or `serial_nr` are missing for devices in the API response. Enable this option for debug purposes to disable the check. WARNING: Use with caution, this can affect entity IDs and functionality!"
+          "allow_missing_gateway_data": "By default, the setup fails if fields like `fw_version` or `serial_nr` are missing for devices in the API response. Enable this option for debug purposes to disable the check. WARNING: Use with caution, this can affect entity IDs and functionality!",
+          "binary_sensor_domain": "Choose whether rain, hail, and window sensors are created as binary_sensor entities (recommended for new installs) or kept under sensor (legacy compatibility for upgraded installations)."
         }
       }
     }
@@ -93,6 +95,23 @@
     "button": {
       "identify": {
         "name": "Identify"
+      },
+      "trigger_job": {
+        "name": "Trigger job {job_id}"
+      }
+    },
+    "event": {
+      "button_event": {
+        "name": "Button {channel}",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "single_press": "Single press",
+              "long_press_start": "Long press start",
+              "long_press_end": "Long press end"
+            }
+          }
+        }
       }
     },
     "sensor": {
@@ -169,6 +188,31 @@
       },
       "sockets": {
         "name": "Sockets"
+      },
+      "valve_opening": {
+        "name": "Valve opening"
+      },
+      "devices_count": {
+        "name": "Devices count"
+      },
+      "devices_synced": {
+        "name": "Devices synced"
+      },
+      "devices_max_last_seen": {
+        "name": "Max device last seen"
+      },
+      "last_seen": {
+        "name": "Last seen"
+      },
+      "clock_drift": {
+        "name": "Clock drift"
+      },
+      "ntp_synced": {
+        "name": "NTP sync",
+        "state": {
+          "synced": "Synced",
+          "unsynced": "Unsynced"
+        }
       }
     },
     "update": {
@@ -210,6 +254,32 @@
     "binary_sensor": {
       "fault": {
         "name": "Fault"
+      },
+      "hvac_window_open": {
+        "name": "Window open"
+      },
+      "hvac_sensor_error": {
+        "name": "Sensor error"
+      },
+      "hvac_valve_error": {
+        "name": "Valve error"
+      },
+      "hvac_excluded": {
+        "name": "Heating/cooling excluded"
+      },
+      "rain": {
+        "name": "Rain",
+        "state": {
+          "on": "Rain detected",
+          "off": "No rain"
+        }
+      },
+      "hail": {
+        "name": "Hail",
+        "state": {
+          "on": "Hail detected",
+          "off": "No hail"
+        }
       }
     }
   },
@@ -226,6 +296,12 @@
       "options": {
         "0": "Primary (up / plus half of a rocker)",
         "1": "Secondary (down / minus half of a rocker)"
+      }
+    },
+    "binary_sensor_domain": {
+      "options": {
+        "binary_sensor": "Binary sensor (recommended)",
+        "sensor": "Sensor (legacy)"
       }
     }
   },
@@ -384,6 +460,15 @@
     },
     "hvac_operation_failed": {
       "message": "Unable to change the heating/cooling operation: {error}"
+    },
+    "button_led_failed": {
+      "message": "Failed to control button LED override: {error}"
+    },
+    "find_button_in_progress": {
+      "message": "Find button operation already in progress."
+    },
+    "find_button_timeout": {
+      "message": "No button was pressed within 2 minutes. Find-me mode cancelled."
     }
   },
   "services": {
