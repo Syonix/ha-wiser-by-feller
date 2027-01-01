@@ -1,5 +1,4 @@
 status_light:
-  description: Set device status light
   fields:
     device:
       required: true
@@ -42,20 +41,14 @@ status_light:
           max: 100
 
 set_button_led_override:
-  name: Set Button LED Override
-  description: Set a temporary LED override on a Wiser button LED.
   fields:
     config_entry_id:
-      name: µGateway
-      description: The µGateway the button belongs to. Optional if you only have one; required when multiple µGateways are configured.
       required: false
       selector:
         config_entry:
           integration: wiser_by_feller
 
     button_id:
-      name: Button ID
-      description: Wiser button ID. Use the `find_button` service to discover it.
       required: true
       selector:
         number:
@@ -63,8 +56,6 @@ set_button_led_override:
           mode: box
 
     led_index:
-      name: LED
-      description: Which LED to control on the button.
       required: true
       default: "0"
       selector:
@@ -73,8 +64,6 @@ set_button_led_override:
           options: ["0", "1"]
 
     rgb_color:
-      name: RGB Color
-      description: LED color.
       required: true
       default:
         - 26
@@ -84,8 +73,6 @@ set_button_led_override:
         color_rgb:
 
     effect:
-      name: Effect
-      description: LED blink pattern.
       required: false
       default: permanent
       selector:
@@ -99,20 +86,14 @@ set_button_led_override:
             - fast
 
 clear_button_led_override:
-  name: Clear Button LED Override
-  description: Disable the temporary LED override and return to the configured Wiser LED behavior.
   fields:
     config_entry_id:
-      name: µGateway
-      description: The µGateway the button belongs to. Optional if you only have one; required when multiple µGateways are configured.
       required: false
       selector:
         config_entry:
           integration: wiser_by_feller
 
     button_id:
-      name: Button ID
-      description: Wiser button ID. Use the Find Button service to discover it.
       required: true
       selector:
         number:
@@ -120,8 +101,6 @@ clear_button_led_override:
           mode: box
 
     led_index:
-      name: LED
-      description: Which LED to control on the button.
       required: true
       default: "0"
       selector:
@@ -130,60 +109,33 @@ clear_button_led_override:
           options: ["0", "1"]
 
 find_button:
-  name: Find Button
-  description: >
-    Activates find-me mode on all buttons. All button LEDs start blinking.
-    Press any physical button to identify it. The button ID, device, channel,
-    label, and LED options are returned as the service response and shown as a notification.
   fields:
     config_entry_id:
-      name: µGateway
-      description: The µGateway to activate find-me mode on. Optional if you only have one; required when multiple µGateways are configured.
       required: false
       selector:
         config_entry:
           integration: wiser_by_feller
 
     register_unmanaged:
-      name: Register unmanaged button
-      description: >
-        If the pressed button is not yet registered on the µGateway, register it
-        automatically and return its new button ID. Requires µGateway firmware 6.0.42+.
-        Note that button management is a beta feature of the µGateway firmware —
-        only register buttons you actually need, as too many registered buttons
-        can slow the gateway down.
       required: false
       default: false
       selector:
         boolean:
 
 register_button:
-  name: Register Button
-  description: >
-    Register an available (sleeping) physical button on the µGateway so it gets
-    a button ID and starts emitting button events. Requires µGateway firmware 6.0.42+.
-    Note that button management is a beta feature of the µGateway firmware — only
-    register buttons you actually need, as too many registered buttons can slow
-    the gateway down.
   fields:
     config_entry_id:
-      name: µGateway
-      description: The µGateway to register the button on. Optional if you only have one; required when multiple µGateways are configured.
       required: false
       selector:
         config_entry:
           integration: wiser_by_feller
 
     device:
-      name: Device
-      description: Gateway device reference (e.g. `0000a98f`). Use the Find Button service to discover it.
       required: true
       selector:
         text:
 
     channel:
-      name: Channel
-      description: Input channel of the button on the device, as reported by the Find Button action.
       required: true
       default: 0
       selector:
@@ -193,22 +145,14 @@ register_button:
           mode: box
 
 unregister_button:
-  name: Unregister Button
-  description: >
-    Remove a registered button from the µGateway. It stops emitting button
-    events and its LEDs are turned off. Requires µGateway firmware 6.0.42+.
   fields:
     config_entry_id:
-      name: µGateway
-      description: The µGateway the button belongs to. Optional if you only have one; required when multiple µGateways are configured.
       required: false
       selector:
         config_entry:
           integration: wiser_by_feller
 
     button_id:
-      name: Button ID
-      description: Wiser button ID. Use the Find Button service to discover it.
       required: true
       selector:
         number:
@@ -216,51 +160,32 @@ unregister_button:
           mode: box
 
 create_system_flag:
-  name: Create System Flag
-  description: >
-    Create a new system flag on the µGateway. System flags are user-defined
-    booleans that can be used in Wiser jobs and conditions (e.g. a holiday
-    mode) and appear as switch entities in Home Assistant.
   fields:
     config_entry_id:
-      name: µGateway
-      description: The µGateway to create the flag on. Optional if you only have one; required when multiple µGateways are configured.
       required: false
       selector:
         config_entry:
           integration: wiser_by_feller
 
     symbol:
-      name: Symbol
-      description: Technical identifier used in Wiser jobs and conditions. Only letters, digits and underscores are allowed (e.g. `holiday_mode`).
       required: true
       selector:
         text:
 
     value:
-      name: Initial value
-      description: Initial state of the flag.
       required: false
       default: false
       selector:
         boolean:
 
     name:
-      name: Name
-      description: Optional human-readable name shown in Home Assistant and the Wiser apps.
       required: false
       selector:
         text:
 
 update_system_flag:
-  name: Update System Flag
-  description: >
-    Rename an existing system flag or change its symbol. Provide at least one
-    of the two. To change the flag's state, just toggle its switch entity.
   fields:
     entity_id:
-      name: System flag
-      description: The switch entity of the system flag.
       required: true
       selector:
         entity:
@@ -269,29 +194,18 @@ update_system_flag:
               domain: switch
 
     symbol:
-      name: Symbol
-      description: New technical identifier. Only letters, digits and underscores are allowed. Careful — Wiser jobs and conditions reference the flag by symbol.
       required: false
       selector:
         text:
 
     name:
-      name: Name
-      description: New human-readable name shown in Home Assistant and the Wiser apps.
       required: false
       selector:
         text:
 
 delete_system_flag:
-  name: Delete System Flag
-  description: >
-    Delete a system flag from the µGateway. Wiser jobs and conditions that
-    reference the flag stop working, and the switch entity is removed from
-    Home Assistant.
   fields:
     entity_id:
-      name: System flag
-      description: The switch entity of the system flag.
       required: true
       selector:
         entity:
@@ -300,16 +214,8 @@ delete_system_flag:
               domain: switch
 
 assign_scene_flag:
-  name: Assign Scene Flag
-  description: >
-    Assign a system flag value to a Wiser scene. The frontset LEDs of the
-    scene's buttons light up in the configured "on" state while the flag
-    matches the assigned value, and triggering the scene sets the flag to that
-    value.
   fields:
     scene_entity_id:
-      name: Scene
-      description: The Wiser scene entity.
       required: true
       selector:
         entity:
@@ -318,8 +224,6 @@ assign_scene_flag:
               domain: scene
 
     flag_entity_id:
-      name: System flag
-      description: The switch entity of the system flag.
       required: true
       selector:
         entity:
@@ -328,22 +232,14 @@ assign_scene_flag:
               domain: switch
 
     value:
-      name: Value
-      description: Flag value the scene sets when triggered — the buttons' LEDs show the "on" state while the flag has this value.
       required: false
       default: true
       selector:
         boolean:
 
 unassign_scene_flag:
-  name: Unassign Scene Flag
-  description: >
-    Remove a system flag assignment from a Wiser scene. The scene's button
-    LEDs no longer follow the flag, and triggering the scene no longer sets it.
   fields:
     scene_entity_id:
-      name: Scene
-      description: The Wiser scene entity.
       required: true
       selector:
         entity:
@@ -352,11 +248,37 @@ unassign_scene_flag:
               domain: scene
 
     flag_entity_id:
-      name: System flag
-      description: The switch entity of the system flag.
       required: true
       selector:
         entity:
           filter:
             - integration: wiser_by_feller
               domain: switch
+
+set_cover_protection:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          filter:
+            - integration: wiser_by_feller
+              domain: cover
+
+    action:
+      required: true
+      selector:
+        select:
+          options:
+            - "up"
+            - "down"
+            - "stop"
+          custom_value: true
+
+    duration:
+      required: true
+      selector:
+        number:
+          min: 0
+          mode: box
+          unit_of_measurement: s

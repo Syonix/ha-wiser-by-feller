@@ -70,10 +70,12 @@
     "step": {
       "init": {
         "data": {
-          "allow_missing_gateway_data": "Fehlende µGateway-Daten zulassen"
+          "allow_missing_gateway_data": "Fehlende µGateway-Daten zulassen",
+          "binary_sensor_domain": "Plattform für Regen-, Hagel- und Fenstersensoren"
         },
         "data_description": {
-          "allow_missing_gateway_data": "Standardmässig schlägt die Einrichtung fehl, wenn Felder wie `fw_version` oder `serial_nr` für Geräte in der API-Antwort fehlen. Aktiviere diese Option zu Debug-Zwecken, um die Prüfung zu deaktivieren. WARNUNG: Mit Vorsicht verwenden, dies kann Entitäts-IDs und Funktionalität beeinträchtigen!"
+          "allow_missing_gateway_data": "Standardmässig schlägt die Einrichtung fehl, wenn Felder wie `fw_version` oder `serial_nr` für Geräte in der API-Antwort fehlen. Aktiviere diese Option zu Debug-Zwecken, um die Prüfung zu deaktivieren. WARNUNG: Mit Vorsicht verwenden, dies kann Entitäts-IDs und Funktionalität beeinträchtigen!",
+          "binary_sensor_domain": "Wähle, ob Regen-, Hagel- und Fenstersensoren als binary_sensor-Entitäten (empfohlen für Neuinstallationen) oder unter sensor (Legacy-Kompatibilität für bestehende Installationen) erstellt werden."
         }
       }
     }
@@ -88,11 +90,40 @@
       },
       "co2_wakeup": {
         "name": "Display bei CO₂-Warnung einschalten"
+      },
+      "scheduler": {
+        "name": "Zeitplan {id}"
+      },
+      "timer": {
+        "name": "Timer {id}"
       }
     },
     "button": {
       "identify": {
         "name": "Identifizieren"
+      },
+      "trigger_job": {
+        "name": "Job {job_id} auslösen"
+      },
+      "script_start": {
+        "name": "{name} starten"
+      },
+      "script_stop": {
+        "name": "{name} stoppen"
+      }
+    },
+    "event": {
+      "button_event": {
+        "name": "Taste {channel}",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "single_press": "Einfachdruck",
+              "long_press_start": "Langer Druck Beginn",
+              "long_press_end": "Langer Druck Ende"
+            }
+          }
+        }
       }
     },
     "sensor": {
@@ -169,6 +200,38 @@
       },
       "sockets": {
         "name": "Sockets"
+      },
+      "valve_opening": {
+        "name": "Ventilöffnung"
+      },
+      "devices_count": {
+        "name": "Geräteanzahl"
+      },
+      "devices_synced": {
+        "name": "Synchronisierte Geräte"
+      },
+      "devices_max_last_seen": {
+        "name": "Maximale Zeit seit letzter Meldung"
+      },
+      "last_seen": {
+        "name": "Zuletzt gesehen"
+      },
+      "clock_drift": {
+        "name": "Uhrzeitabweichung"
+      },
+      "ntp_synced": {
+        "name": "NTP-Synchronisierung",
+        "state": {
+          "synced": "Synchronisiert",
+          "unsynced": "Nicht synchronisiert"
+        }
+      },
+      "gps_time_status": {
+        "name": "GPS-Zeitsynchronisierung",
+        "state": {
+          "enabled": "Aktiviert",
+          "disabled": "Deaktiviert"
+        }
       }
     },
     "update": {
@@ -179,6 +242,38 @@
     "binary_sensor": {
       "fault": {
         "name": "Störung"
+      },
+      "hvac_window_open": {
+        "name": "Fenster offen"
+      },
+      "hvac_sensor_error": {
+        "name": "Sensorfehler"
+      },
+      "hvac_valve_error": {
+        "name": "Ventilfehler"
+      },
+      "hvac_excluded": {
+        "name": "Heizen/Kühlen gesperrt"
+      },
+      "system_condition": {
+        "name": "Bedingung {id}"
+      },
+      "west_group": {
+        "name": "Wetterschutzgruppe {id}"
+      },
+      "rain": {
+        "name": "Regen",
+        "state": {
+          "on": "Regen erkannt",
+          "off": "Kein Regen"
+        }
+      },
+      "hail": {
+        "name": "Hagel",
+        "state": {
+          "on": "Hagel erkannt",
+          "off": "Kein Hagel"
+        }
       }
     },
     "select": {
@@ -226,6 +321,12 @@
       "options": {
         "0": "Primär (obere Hälfte / Plus einer Wippe)",
         "1": "Sekundär (untere Hälfte / Minus einer Wippe)"
+      }
+    },
+    "binary_sensor_domain": {
+      "options": {
+        "binary_sensor": "Binärsensor (empfohlen)",
+        "sensor": "Sensor (Legacy)"
       }
     }
   },
@@ -384,6 +485,30 @@
     },
     "hvac_operation_failed": {
       "message": "Der Heiz-/Kühlbetrieb konnte nicht geändert werden: {error}"
+    },
+    "button_led_failed": {
+      "message": "Tasten-LED-Überschreibung konnte nicht gesteuert werden: {error}"
+    },
+    "find_button_in_progress": {
+      "message": "Der Vorgang \"Taste finden\" läuft bereits."
+    },
+    "find_button_timeout": {
+      "message": "Innerhalb von 2 Minuten wurde keine Taste gedrückt. Der Suchmodus wurde abgebrochen."
+    },
+    "not_a_wiser_cover": {
+      "message": "Entität {entity_id} ist keine Wiser-Abdeckungsentität."
+    },
+    "cover_protection_unsupported": {
+      "message": "Der Motorschutz wird von dieser µGateway-Firmware nicht unterstützt."
+    },
+    "cover_protection_failed": {
+      "message": "Motorschutz konnte nicht gesetzt werden: {error}"
+    },
+    "scheduler_update_failed": {
+      "message": "Zeitplan konnte nicht aktualisiert werden: {error}"
+    },
+    "timer_update_failed": {
+      "message": "Timer konnte nicht aktualisiert werden: {error}"
     }
   },
   "services": {
@@ -586,6 +711,24 @@
         "flag_entity_id": {
           "name": "Systemflag",
           "description": "Die Schalter-Entität des Systemflags."
+        }
+      }
+    },
+    "set_cover_protection": {
+      "name": "Motorschutz setzen",
+      "description": "Wendet eine temporäre Motorschutzaktion auf eine Wiser-Abdeckungsentität an.",
+      "fields": {
+        "entity_id": {
+          "name": "Abdeckung",
+          "description": "Die Wiser-Abdeckungsentität."
+        },
+        "action": {
+          "name": "Aktion",
+          "description": "Schutzaktion (z. B. up, down, stop oder numerischer Code)."
+        },
+        "duration": {
+          "name": "Dauer",
+          "description": "Schutzdauer in Sekunden."
         }
       }
     }

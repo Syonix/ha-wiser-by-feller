@@ -1,5 +1,6 @@
 """Tests for the release channel select entity."""
 
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import ClientResponseError
@@ -61,6 +62,25 @@ async def test_release_channel_unknown_logged_on_change(caplog):
     assert caplog.text.count("Unknown firmware release channel: BAR") == 1
 
 
+async def test_release_channel_logs_recovery_info(caplog):
+    """Transitioning from unavailable back to available logs an INFO message."""
+    coord = _make_coordinator()
+    coord.api.async_get_updates_channel.side_effect = UnsuccessfulRequest("down")
+    entity = WiserReleaseChannelEntity(coord)
+
+    with caplog.at_level(logging.INFO):
+        await entity.async_update()
+        assert entity.available is False
+        coord.api.async_get_updates_channel.side_effect = None
+        await entity.async_update()
+
+    assert entity.available is True
+    assert any(
+        r.levelno == logging.INFO and "available again" in r.message
+        for r in caplog.records
+    )
+
+
 async def test_release_channel_unavailable_on_error():
     """Request errors mark the entity unavailable."""
     coord = _make_coordinator()
@@ -70,6 +90,24 @@ async def test_release_channel_unavailable_on_error():
     await entity.async_update()
 
     assert entity.available is False
+
+
+async def test_hvac_operation_setup_skips_unknown_and_missing_thermostat(hass):
+    """Setup creates HvacOperationEntity for valid groups and skips invalid ones."""
+    coord = _make_coordinator()
+    valid_group = MagicMock(id=1, thermostat_ref=MagicMock(unprefixed_address="dev1"))
+    no_thermo = MagicMock(id=2, thermostat_ref=None)
+    coord.hvac_groups = {1: valid_group, 2: no_thermo}
+    coord.hvac_group_operations = {1: "cooling", 2: "", 3: "bogus"}
+    added = []
+
+    await async_setup_entry(
+        hass,
+        MagicMock(runtime_data=coord),
+        lambda entities, _update=False: added.extend(entities),
+    )
+
+    assert len([e for e in added if e.unique_id == "dev1_hvac_group_operation"]) == 1
 
 
 async def test_release_channel_select():

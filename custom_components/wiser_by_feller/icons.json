@@ -21,6 +21,12 @@
         "state": {
           "deploying": "mdi:cloud-download-outline"
         }
+      },
+      "rain": {
+        "default": "mdi:weather-rainy"
+      },
+      "hail": {
+        "default": "mdi:weather-hail"
       }
     },
     "binary_sensor": {
@@ -33,6 +39,24 @@
     }
   },
   "services": {
+    "status_light": {
+      "service": "mdi:led-on"
+    },
+    "set_button_led_override": {
+      "service": "mdi:lightbulb-on-outline"
+    },
+    "clear_button_led_override": {
+      "service": "mdi:lightbulb-off-outline"
+    },
+    "find_button": {
+      "service": "mdi:gesture-tap-button"
+    },
+    "register_button": {
+      "service": "mdi:plus-circle-outline"
+    },
+    "unregister_button": {
+      "service": "mdi:minus-circle-outline"
+    },
     "create_system_flag": {
       "service": "mdi:flag-plus"
     },
@@ -47,6 +71,9 @@
     },
     "unassign_scene_flag": {
       "service": "mdi:flag-off"
+    },
+    "set_cover_protection": {
+      "service": "mdi:shield-lock-outline"
     }
   }
 }

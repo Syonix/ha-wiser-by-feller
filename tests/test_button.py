@@ -2,13 +2,14 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from aiowiserbyfeller import HvacGroup, Load, OnOff
+from aiowiserbyfeller import HvacGroup, Job, Load, OnOff
 from aiowiserbyfeller.const import BUTTON_ON, EVENT_CLICK
 from aiowiserbyfeller.enum import BlinkPattern
 
 from custom_components.wiser_by_feller.button import (
     WiserClimatePingEntity,
     WiserImpulseEntity,
+    WiserJobTriggerEntity,
     WiserPingEntity,
 )
 from custom_components.wiser_by_feller.const import HA_BLUE
@@ -163,7 +164,7 @@ async def test_button_platform_creates_ping_entity_per_load(
     load = _make_load()
     device = _make_device()
     mock_coordinator.loads = {load.id: load}
-    mock_coordinator.states = {load.id: {"bri": 0}}
+    mock_coordinator.load_states = {load.id: {"bri": 0}}
     mock_coordinator.devices = {device.id: device}
     mock_coordinator.rooms = {}
     mock_coordinator.async_is_onoff_impulse_load = AsyncMock(return_value=False)
@@ -182,3 +183,32 @@ async def test_button_platform_creates_ping_entity_per_load(
 
     button_states = hass.states.async_entity_ids("button")
     assert len(button_states) >= 1
+
+
+async def test_job_trigger_button_triggers_job():
+    """WiserJobTriggerEntity calls job.async_trigger_all() on press."""
+    job = MagicMock(spec=Job)
+    job.id = 99
+    job.name = "All Lights Off"
+    job.async_trigger_all = AsyncMock()
+    coord = _make_coordinator()
+    entity = WiserJobTriggerEntity(coord, job)
+    await entity.async_press()
+
+    assert entity.unique_id == "20012161_job_99"
+    assert entity.name == "All Lights Off"
+    assert entity.translation_key is None
+    job.async_trigger_all.assert_awaited_once()
+
+
+def test_job_trigger_button_unnamed_uses_translation_placeholders():
+    """Unnamed job uses translation_key with job_id placeholder instead of _attr_name."""
+    job = MagicMock(spec=Job)
+    job.id = 42
+    job.name = None
+    coord = _make_coordinator()
+    entity = WiserJobTriggerEntity(coord, job)
+
+    assert entity.translation_key == "trigger_job"
+    assert entity.translation_placeholders == {"job_id": "42"}
+    assert getattr(entity, "_attr_name", None) is None

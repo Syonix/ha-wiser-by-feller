@@ -362,3 +362,64 @@ async def test_legacy_never_calls_refresh_api(hass):
         await flow.async_step_reload({})
 
     coordinator.api.async_refresh_device_properties.assert_not_called()
+
+
+async def test_repairs_missing_data_and_no_coordinator(hass):
+    """Repairs flow aborts cleanly for missing entry_id or missing coordinator."""
+    flow_missing = _make_flow(hass, entry_id="", device_id="d1")
+    result = await flow_missing.async_step_confirm({})
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "missing_data"
+
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={"host": MOCK_HOST, "token": MOCK_TOKEN}
+    )
+    entry.add_to_hass(hass)
+    entry.runtime_data = None
+    flow_no_coord = _make_flow(hass, entry_id=entry.entry_id, device_id="d1")
+    result = await flow_no_coord.async_step_confirm({})
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "no_coordinator"
+
+
+async def test_repairs_refresh_error_and_poll_timeout(hass):
+    """Repairs flow returns error form on refresh failure, poll timeout, and reload error."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={"host": MOCK_HOST, "token": MOCK_TOKEN}
+    )
+    entry.add_to_hass(hass)
+    coordinator = MagicMock()
+    coordinator.api.async_refresh_device_properties = AsyncMock(
+        side_effect=RuntimeError("boom")
+    )
+    entry.runtime_data = coordinator
+
+    flow = _make_flow(hass, entry_id=entry.entry_id, device_id="d1")
+    result = await flow.async_step_confirm({})
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"] == {"base": "refresh_failed"}
+
+    coordinator.api.async_refresh_device_properties = AsyncMock(return_value=True)
+    coordinator.api.async_get_device = AsyncMock(side_effect=RuntimeError("poll err"))
+    with (
+        patch("custom_components.wiser_by_feller.repairs.asyncio.sleep", AsyncMock()),
+        patch("custom_components.wiser_by_feller.repairs._REFRESH_POLL_ATTEMPTS", 2),
+    ):
+        result = await flow.async_step_confirm({})
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"] == {"base": "reload_failed"}
+
+    device = MagicMock()
+    device.validate_data.return_value = None
+    coordinator.api.async_get_device = AsyncMock(return_value=device)
+    with (
+        patch("custom_components.wiser_by_feller.repairs.asyncio.sleep", AsyncMock()),
+        patch.object(
+            hass.config_entries,
+            "async_reload",
+            AsyncMock(side_effect=RuntimeError("x")),
+        ),
+    ):
+        result = await flow.async_step_confirm({})
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"] == {"base": "reload_failed"}

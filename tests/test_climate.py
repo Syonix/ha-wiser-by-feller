@@ -231,3 +231,61 @@ async def test_climate_setup_skips_group_without_thermostat(
 
     climate_states = hass.states.async_entity_ids("climate")
     assert len(climate_states) == 0
+
+
+def test_hvac_group_update_handles_missing_state_key():
+    """_handle_coordinator_update does not crash when hvac_states lacks the group id."""
+    group = _make_hvac_group()
+    thermostat = _make_thermostat()
+    coord = _make_coordinator()
+    coord.hvac_states = {}
+    entity = WiserHvacGroupEntity(coord, group, thermostat, None)
+    entity.async_write_ha_state = MagicMock()
+
+    entity._handle_coordinator_update()
+    entity.async_write_ha_state.assert_called_once()
+
+
+def test_hvac_group_extra_state_attributes():
+    """extra_state_attributes exposes boost, offset, noise, remote_controlled, output_on."""
+    group = _make_hvac_group()
+    group.boost_temperature = 1.5
+    group.offset_temperature = -0.5
+    flags = {"noise": True, "remote_controlled": False, "output_on": True}
+    group.flag = MagicMock(side_effect=flags.get)
+    entity = WiserHvacGroupEntity(_make_coordinator(), group, _make_thermostat(), None)
+
+    assert entity.extra_state_attributes == {
+        "boost_temperature": 1.5,
+        "offset_temperature": -0.5,
+        "noise": True,
+        "remote_controlled": False,
+        "output_on": True,
+    }
+
+
+async def test_hvac_group_actions_and_properties():
+    """Cover climate properties and set_hvac_mode/set_temperature actions."""
+    group = _make_hvac_group(state=HvacChannelState.COOLING, is_on=True)
+    group.flag = MagicMock(side_effect=lambda k: k == "cooling")
+    entity = WiserHvacGroupEntity(_make_coordinator(), group, _make_thermostat(), None)
+    assert entity.hvac_mode == HVACMode.COOL
+    assert entity.hvac_modes == [HVACMode.OFF, HVACMode.COOL]
+    assert entity.hvac_action == HVACAction.COOLING
+    assert entity.target_temperature_step == 0.5
+    assert entity.min_temp == 5.0
+    assert entity.max_temp == 30.0
+    assert entity.native_current_temperature == 21.5
+    assert entity.native_target_temperature == 22.0
+
+    await entity.async_set_hvac_mode(HVACMode.OFF)
+    group.async_disable.assert_awaited_once()
+    await entity.async_set_hvac_mode(HVACMode.HEAT)
+    group.async_enable.assert_awaited_once()
+    await entity.async_set_temperature()
+    group.async_set_target_temperature.assert_not_awaited()
+    await entity.async_set_temperature(temperature=21.46)
+    group.async_set_target_temperature.assert_awaited_once_with(21.5)
+
+    group.state = HvacChannelState.UNKNOWN
+    assert entity.hvac_action is None

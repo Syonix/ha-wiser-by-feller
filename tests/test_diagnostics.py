@@ -7,6 +7,7 @@ from homeassistant.components.diagnostics import REDACTED
 from custom_components.wiser_by_feller.const import DOMAIN
 from custom_components.wiser_by_feller.diagnostics import (
     TO_REDACT,
+    _is_gateway_device,
     async_get_config_entry_diagnostics,
     async_get_device_diagnostics,
 )
@@ -69,10 +70,10 @@ def _build_coordinator(entry):
     # sensors live in both coordinator.sensors and (as full raw_data)
     # coordinator.states; load 1 is a plain state value.
     coord.sensors = {42: _make_with_raw(42, {"id": 42, "type": "temperature"})}
-    coord.states = {
-        1: {"id": 1, "bri": 5000},
-        42: {"id": 42, "type": "temperature", "value": 21.5},
-    }
+    coord.load_states = {1: {"id": 1, "bri": 5000}}
+    coord.sensor_states = {42: {"id": 42, "type": "temperature", "value": 21.5}}
+    coord.hvac_states = {}
+    coord.ws_connected = True
     coord.system_health = {"mem_free": 1234, "uptime": 5678}
     coord.system_flags = [_make_with_raw(1, {"id": 1, "symbol": "x", "value": 0})]
     coord.jobs = {1: _make_with_raw(1, {"id": 1, "target_states": []})}
@@ -81,6 +82,12 @@ def _build_coordinator(entry):
         1: _make_button_with_raw(1, "000004d7"),
         2: _make_button_with_raw(2, "deadbeef"),
     }
+    coord.devices_info = {"count": 1}
+    coord.all_buttons_summary = {"total": 2, "managed": 2, "unmanaged": 0}
+    coord.group_ctrls = []
+    coord.clock_drift_seconds = 0.5
+    coord.ntp_config = {"interval": 6, "urls": [], "synced": True}
+    coord.net_state = {"mode": "sta", "password": "SHOULD_BE_REDACTED"}
     return coord
 
 
@@ -144,8 +151,15 @@ async def test_config_entry_diagnostics_includes_extra_sections(
         "jobs",
         "hvac_groups",
         "managed_buttons",
+        "devices_info",
+        "buttons_summary",
+        "group_ctrls",
+        "clock_drift_seconds",
+        "ntp_config",
+        "network_state",
     ):
         assert key in result
+    assert "SHOULD_BE_REDACTED" not in str(result["network_state"])
 
     # The coordinator meta section carries runtime/capability info and counts.
     assert "counts" in result["coordinator"]
@@ -165,9 +179,12 @@ async def test_config_entry_diagnostics_states_excludes_sensors(
 
     result = await async_get_config_entry_diagnostics(hass, mock_config_entry)
 
-    # Load state stays in 'states'; sensor (id 42) is filtered out.
+    # Load state stays in 'states'; sensor (id 42) is in 'sensor_states'.
     assert 1 in result["states"]
     assert 42 not in result["states"]
+    assert 42 in result["sensor_states"]
+    assert result["coordinator"]["websocket_connected"] is True
+    assert result["coordinator"]["websocket_idle"] is False
     # The sensor is still present in the dedicated 'sensors' section.
     assert any(sensor["id"] == 42 for sensor in result["sensors"])
 
@@ -237,11 +254,13 @@ async def test_device_diagnostics_gateway_device(hass, mock_config_entry):
     mock_config_entry.runtime_data = coord
     mock_config_entry.add_to_hass(hass)
 
-    # Create a mock DeviceEntry for the gateway
+    # Create a mock DeviceEntry for the gateway (even when renamed)
+    coord.gateway_device_id = "gw-device-id"
     device_entry = MagicMock()
-    device_entry.name = f"{mock_config_entry.title} µGateway"
+    device_entry.id = "gw-device-id"
+    device_entry.name = "Renamed Gateway"
     device_entry.identifiers = {(DOMAIN, "GW_SN")}
-    device_entry.json_repr = '{"name": "Test Wiser µGateway", "identifiers": []}'
+    device_entry.json_repr = '{"name": "Renamed Gateway", "identifiers": []}'
 
     result = await async_get_device_diagnostics(hass, mock_config_entry, device_entry)
 
@@ -294,10 +313,12 @@ async def test_device_diagnostics_gateway_includes_health(hass, mock_config_entr
     mock_config_entry.runtime_data = coord
     mock_config_entry.add_to_hass(hass)
 
+    coord.gateway_device_id = "gw-device-id"
     device_entry = MagicMock()
-    device_entry.name = f"{mock_config_entry.title} µGateway"
+    device_entry.id = "gw-device-id"
+    device_entry.name = "Renamed Gateway"
     device_entry.identifiers = {(DOMAIN, "GW_SN")}
-    device_entry.json_repr = '{"name": "Test Wiser µGateway", "identifiers": []}'
+    device_entry.json_repr = '{"name": "Renamed Gateway", "identifiers": []}'
 
     result = await async_get_device_diagnostics(hass, mock_config_entry, device_entry)
 
@@ -321,3 +342,65 @@ async def test_device_diagnostics_redacts_serial_in_device_data(
 
     result = await async_get_device_diagnostics(hass, mock_config_entry, device_entry)
     assert "SHOULD_BE_REDACTED" not in str(result["device_data"])
+
+
+def test_to_redact_includes_expanded_pii_fields():
+    """TO_REDACT includes expanded identity/network/location fields."""
+    for field in (
+        "username",
+        "import_user",
+        "mac",
+        "bssid",
+        "ip",
+        "ip_address",
+        "wlan_ip",
+        "ssid",
+        "wifi_ssid",
+        "gateway",
+        "dns",
+        "hostname",
+        "latitude",
+        "longitude",
+        "lat",
+        "lon",
+        "title",
+        "name",
+        "password",
+        "psk",
+        "secret",
+        "key",
+        "passphrase",
+        "wifi_password",
+    ):
+        assert field in TO_REDACT
+
+
+async def test_device_diagnostics_ignores_foreign_domain_identifiers(
+    hass, mock_config_entry
+):
+    """Device lookup filters identifiers strictly by DOMAIN."""
+    coord = _build_coordinator(mock_config_entry)
+    mock_config_entry.runtime_data = coord
+    mock_config_entry.add_to_hass(hass)
+
+    device_entry = MagicMock()
+    device_entry.name = "Multi-Domain Device"
+    device_entry.identifiers = {("other_domain", "foreign_id"), (DOMAIN, "000004d7_0")}
+    device_entry.json_repr = '{"name": "Multi-Domain Device", "identifiers": []}'
+
+    result = await async_get_device_diagnostics(hass, mock_config_entry, device_entry)
+
+    assert "device_data" in result
+    assert len(result["managed_buttons"]) == 1
+
+
+def test_is_gateway_device_handles_missing_gateway_metadata():
+    """_is_gateway_device returns False cleanly when gateway/config_entry absent."""
+    coord = MagicMock()
+    coord.gateway_device_id = None
+    coord.gateway = None
+    coord.config_entry = None
+    device = MagicMock()
+    device.id = "other"
+    device.identifiers = {(DOMAIN, "other")}
+    assert _is_gateway_device(coord, device) is False
