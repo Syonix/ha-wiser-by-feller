@@ -24,7 +24,7 @@ jobs:
 
       - name: Compare tag with manifest version
         run: |
-          if [ "${{ steps.get_tag.outputs.tag_name }}" != "v${{ steps.get_version.outputs.manifest_version }}" ]; then
+          if [ "${{ steps.get_tag.outputs.tag_name }}" != "${{ steps.get_version.outputs.manifest_version }}" ]; then
             echo "❌ Tag '${{ steps.get_tag.outputs.tag_name }}' does not match version '${{ steps.get_version.outputs.manifest_version }}' in manifest.json"
             exit 1
           else

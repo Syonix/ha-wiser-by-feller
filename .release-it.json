@@ -1,7 +1,8 @@
 {
   "$schema": "https://unpkg.com/release-it/schema/release-it.json",
   "git": {
-    "commitMessage": "Prepare v${version} release"
+    "commitMessage": "Prepare ${version} release",
+    "tagName": "${version}"
   },
   "npm": false,
   "github": {
